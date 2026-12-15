@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'dev.nkanf.calpipe'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'dev.nkanf.calpipe'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1-demo'
+    }
+    buildTypes { debug { minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

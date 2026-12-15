@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+android/local.properties
+android/app/build/
+android/.gradle/
