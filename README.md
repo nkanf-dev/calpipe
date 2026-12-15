@@ -27,3 +27,28 @@ An agent that can read/write the phone's calendar already has a bidirectional te
 ## Status
 
 Design stage. 2026-12-15.
+
+## Agent-side usage
+
+PROTOCOL.md is the authoritative protocol; the sketch above predates it.
+The `calpipe/` package is the agent-side wrapper: pure logic, zero
+third-party dependencies. The agent creates calendar events from its output
+and feeds calendar events it read back in. Secret comes from
+`CALPIPE_SECRET` or `~/.calpipe/secret`, never from the repo.
+
+```sh
+export CALPIPE_SECRET=...            # or ~/.calpipe/secret
+python3 -m calpipe make-req pm.list --args '{"grep":"dm"}'
+# -> {"title": "calpipe/1 req njjj3of5", "description": "{...signed...}", "id": "njjj3of5"}
+# create a calendar event with that title+description, then poll and:
+python3 -m calpipe collect njjj3of5 < res-events.json
+# -> {"status": "ok", "body": "..."}   (exit 2 + missing list if chunks are absent)
+python3 -m calpipe parse-event < event.json   # parse + verify MAC
+```
+
+Library use: `Client(secret)` tracks requests through
+sent -> acked -> done/expired/lost, dedupes duplicate res chunks,
+reports missing chunks, and lists calendar event ids to clean up.
+Phone-side daemon is not implemented yet.
+
+Tests: `python3 tests/test_calpipe.py`
