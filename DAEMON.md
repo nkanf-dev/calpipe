@@ -68,14 +68,18 @@ read cap, know the tools; read hb, know the phone is alive.
 4. Unknown tool -> res error unknown_tool, and cap is rewritten
    (self-healing if agent's view was stale).
 
-## First tools (v1, read-mostly, prove the pipe)
+## First tool (v1): root shell only
 
-- `ping` — returns daemon version + timestamp. Proves end-to-end.
-- `pm.list` — package list, optional grep arg. (The original use case:
-  find carrier DM components.)
-- `pm.disable` / `pm.enable` — root, non-idempotent-ish, explicit.
-- `battery` — level, charging.
-- `shell` — NOT in v1. Separate decision, separate allowlist design.
+One tool: `shell`. Args: `cmd` (string), `timeout` (seconds, capped).
+Runs via su, returns exit code + stdout + stderr (chunked as needed).
+No mock tools, no tool zoo: everything else (pm, battery, files) is
+just a shell command. Capability discovery still applies: cap declares
+the shell tool, its schema, and the root flag.
+
+Consequence, stated plainly: whoever holds the shared secret and can
+write to the calendar has root on the phone. The HMAC is the only gate.
+That is the owner's explicit design decision (2026-12-16); the kill
+switch and visible foreground notification remain mandatory.
 
 ## Security notes
 
@@ -83,9 +87,9 @@ read cap, know the tools; read hb, know the phone is alive.
   copy-paste: the app generates a 32-byte secret, shows it once with a
   copy button, the user pastes it into the agent side's secret store
   (~/.calpipe/secret, chmod 600) through a secure entry form, not chat.
-  Pairing is confirmed by a signed ping round-trip before any real tool
-  is enabled. The secret never travels through the calendar.
+  Pairing is confirmed by a signed `shell` echo round-trip before the
+  daemon accepts anything else. The secret never travels through the calendar.
 - Foreground notification always visible; a kill switch in the app
   stops execution without uninstalling.
-- Root tools are individually flagged in cap so the agent (and user)
-  can see exactly which capabilities are privileged.
+- The shell tool is flagged root=true in cap; there is exactly one
+  privileged capability and it is total.
