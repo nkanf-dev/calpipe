@@ -36,19 +36,35 @@ third-party dependencies. The agent creates calendar events from its output
 and feeds calendar events it read back in. Secret comes from
 `CALPIPE_SECRET` or `~/.calpipe/secret`, never from the repo.
 
+One-shot call flow (the agent only moves JSON between this CLI and its
+calendar tools; never hand-copy a signed envelope):
+
 ```sh
-export CALPIPE_SECRET=...            # or ~/.calpipe/secret
-python3 -m calpipe make-req pm.list --args '{"grep":"dm"}'
-# -> {"title": "calpipe/1 req njjj3of5", "description": "{...signed...}", "id": "njjj3of5"}
-# create a calendar event with that title+description, then poll and:
-python3 -m calpipe collect njjj3of5 < res-events.json
-# -> {"status": "ok", "body": "..."}   (exit 2 + missing list if chunks are absent)
-python3 -m calpipe parse-event < event.json   # parse + verify MAC
+# 1. build the req; events_json goes straight into calendar.events.create
+python3 -m calpipe req-json shell --args '{"cmd":"echo hi","timeout":30}'
+# -> {"id": "dvbghrau", "events_json": "[{...}]",
+#     "search_window": {"start_date": "2098-12-31T00:00:00Z", ...}}
+# 2. calendar.search with search_window, save output, then:
+python3 -m calpipe collect-search dvbghrau < search.json
+# -> {"id": "dvbghrau", "state": "done", "result": {"exit": 0, ...},
+#     "cleanup_event_ids": ["101", "102", "103"]}
+# 3. calendar.events.delete the cleanup ids. Exit 2 = pending/incomplete.
 ```
 
+Sent requests and the seq counter persist in `~/.calpipe/state.json`
+(override `CALPIPE_STATE`).
+
+MCP over calpipe: `python3 -m calpipe mcp` runs a stdio MCP server
+exposing the phone's `shell` tool; transport is a file queue at
+`~/.calpipe/queue` (outbox = events_json for the agent to create,
+inbox = search output the agent drops back). Design and rationale:
+[docs/mcp-over-calpipe.md](docs/mcp-over-calpipe.md). HTTP over calpipe
+design: [docs/http-over-calpipe.md](docs/http-over-calpipe.md).
+
+Low-level commands remain: `make-req`, `parse-event`, `collect`.
 Library use: `Client(secret)` tracks requests through
 sent -> acked -> done/expired/lost, dedupes duplicate res chunks,
 reports missing chunks, and lists calendar event ids to clean up.
-Phone-side daemon is not implemented yet.
+Phone daemon v1.3 runs on device (root shell, observer + 2 s poll).
 
-Tests: `python3 tests/test_calpipe.py`
+Tests: `python3 tests/test_calpipe.py && python3 tests/test_call_mcp.py`

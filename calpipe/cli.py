@@ -1,10 +1,12 @@
-"""CLI: make-req / parse-event / collect. JSON in, JSON out."""
+"""CLI: req-json / collect-search (one-shot call flow), make-req /
+parse-event / collect (low-level), mcp (stdio MCP server). JSON in/out."""
 from __future__ import annotations
 
 import argparse
 import json
 import sys
 
+from .call import collect_search, req_json
 from .chunking import Incomplete, reassemble
 from .client import Client
 from .envelope import CalpipeError, load_secret, parse_event
@@ -13,6 +15,16 @@ from .envelope import CalpipeError, load_secret, parse_event
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="calpipe")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    rj = sub.add_parser("req-json",
+                        help="build req, print events_json for calendar.events.create")
+    rj.add_argument("tool")
+    rj.add_argument("--args", default="{}", help="JSON object")
+    rj.add_argument("--ttl", type=int, default=1800)
+
+    cs = sub.add_parser("collect-search",
+                        help="parse calendar.search JSON from stdin for a req id")
+    cs.add_argument("req_id")
 
     mr = sub.add_parser("make-req", help="build a signed req event")
     mr.add_argument("tool")
@@ -25,10 +37,22 @@ def main(argv=None) -> int:
     co = sub.add_parser("collect", help="reassemble res events for an id from stdin JSON list")
     co.add_argument("req_id")
 
+    sub.add_parser("mcp", help="run MCP server over calpipe (stdio, file-queue transport)")
+
     a = p.parse_args(argv)
     secret = load_secret()
     try:
-        if a.cmd == "make-req":
+        if a.cmd == "req-json":
+            print(json.dumps(req_json(a.tool, json.loads(a.args), secret,
+                                      ttl_seconds=a.ttl), ensure_ascii=False))
+        elif a.cmd == "collect-search":
+            out = collect_search(a.req_id, json.load(sys.stdin), secret)
+            print(json.dumps(out, ensure_ascii=False))
+            return 0 if out["state"] == "done" else 2
+        elif a.cmd == "mcp":
+            from .mcp_server import FileQueueTransport, McpServer
+            McpServer(secret, FileQueueTransport()).serve()
+        elif a.cmd == "make-req":
             client = Client(secret)
             client.seq = a.seq - 1
             print(json.dumps(client.make_req(a.tool, json.loads(a.args),
