@@ -38,7 +38,7 @@ import java.util.regex.Matcher;
  * into the req's calendar, hb/cap reserved slots in the calpipe calendar.
  */
 public class DaemonService extends Service {
-    public static final String VERSION = "1.1";
+    public static final String VERSION = "1.2";
     public static final String ACTION_SCAN_NOW = "dev.nkanf.calpipe.SCAN_NOW";
     static final long ALL_DAY_2099_UTC = 4070908800000L;
     static final long POLL_MIN_MS = 1_000;
@@ -54,6 +54,12 @@ public class DaemonService extends Service {
     private Handler handler;
     private ContentObserver observer;
     private ExecutorService executor;
+    // Reserved-slot (hb/cap) writes run here, never on the scan/exec
+    // executor, so a slow calendar provider cannot delay req execution
+    // or res writeback. Coalesced: at most one pending write.
+    private ExecutorService hbExecutor;
+    private final java.util.concurrent.atomic.AtomicBoolean hbPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Set<String> inFlight = new HashSet<>();
     private final Set<Long> badMacLogged = new HashSet<>();
     private long dedicatedCalId = -1;
@@ -122,6 +128,10 @@ public class DaemonService extends Service {
         store = new Store(this);
         handler = new Handler(Looper.getMainLooper());
         executor = Executors.newSingleThreadExecutor();
+        hbExecutor = Executors.newSingleThreadExecutor();
+        // Warm the persistent root shell off-thread so the first req does
+        // not pay su spawn (~110ms measured).
+        new Thread(Shell::warmUp, "calpipe-shell-warmup").start();
         startForeground(2, buildNotification());
         running = true;
         LogBus.daemonState = "running";
@@ -130,7 +140,7 @@ public class DaemonService extends Service {
         observer = new ContentObserver(handler) {
             @Override public void onChange(boolean selfChange, Uri uri) {
                 LogBus.lastObserverMs = System.currentTimeMillis();
-                triggerScan(500);
+                triggerScan(100);
             }
         };
         getContentResolver().registerContentObserver(
@@ -161,6 +171,8 @@ public class DaemonService extends Service {
         if (observer != null)
             getContentResolver().unregisterContentObserver(observer);
         if (executor != null) executor.shutdownNow();
+        if (hbExecutor != null) hbExecutor.shutdownNow();
+        Shell.shutdown(); // kill switch also drops the root shell
         LogBus.log("daemon stopped");
         super.onDestroy();
     }
@@ -315,7 +327,8 @@ public class DaemonService extends Service {
     }
 
     private void writeReservedSlots() {
-        executor.execute(() -> {
+        if (hbExecutor == null || !hbPending.compareAndSet(false, true)) return;
+        hbExecutor.execute(() -> {
             try {
                 String secret = store.secret();
                 JSONObject cap = new JSONObject();
@@ -357,6 +370,8 @@ public class DaemonService extends Service {
                         Protocol.signToDescription(hb, secret));
             } catch (Exception e) {
                 LogBus.log("reserved slots write failed: " + e);
+            } finally {
+                hbPending.set(false);
             }
         });
     }
@@ -384,6 +399,7 @@ public class DaemonService extends Service {
      *  result rewritten); already-done/ignored reqs count as empty so a
      *  lingering req event does not pin the interval at 1s. */
     private boolean doScan() {
+            long scanT0 = System.currentTimeMillis();
             List<ReqEvent> reqs = new ArrayList<>();
             try (Cursor c = getContentResolver().query(
                     CalendarContract.Events.CONTENT_URI,
@@ -407,12 +423,17 @@ public class DaemonService extends Service {
                 LogBus.log("scan failed: " + e);
                 return false;
             }
+            long scanMs = System.currentTimeMillis() - scanT0;
+            if (!reqs.isEmpty())
+                LogBus.log("scan query " + scanMs + "ms found " + reqs.size()
+                        + " req");
             boolean acted = false;
-            for (ReqEvent r : reqs) acted |= handleReq(r);
+            for (ReqEvent r : reqs) acted |= handleReq(r, scanMs);
             return acted;
     }
 
-    private boolean handleReq(ReqEvent r) {
+    private boolean handleReq(ReqEvent r, long scanMs) {
+        long reqT0 = System.currentTimeMillis();
         String secret = store.secret();
         if (secret.isEmpty()) {
             if (!noSecretLogged) {
@@ -423,6 +444,7 @@ public class DaemonService extends Service {
         }
         noSecretLogged = false;
         JSONObject env;
+        long verifyT0 = System.currentTimeMillis();
         try {
             env = new JSONObject(r.description == null ? "" : r.description);
         } catch (Exception e) {
@@ -436,6 +458,7 @@ public class DaemonService extends Service {
                 LogBus.log("req " + r.id + " bad MAC/version; ignoring");
             return false;
         }
+        long verifyMs = System.currentTimeMillis() - verifyT0;
         long nowSec = System.currentTimeMillis() / 1000;
         long notBefore = env.optLong("not_before", 0);
         if (notBefore > nowSec) return false; // future-scheduled; later scan picks it up
@@ -476,19 +499,22 @@ public class DaemonService extends Service {
         try {
             long exp = env.optLong("exp", 0);
             if (exp > 0 && nowSec > exp) {
-                finish(r, "error", "expired");
+                logTiming(r, scanMs, verifyMs, 0, 0,
+                        finish(r, "error", "expired"), reqT0);
                 return true;
             }
             String tool = env.optString("tool", "");
             if (!"shell".equals(tool)) {
-                finish(r, "error", "unknown_tool");
+                logTiming(r, scanMs, verifyMs, 0, 0,
+                        finish(r, "error", "unknown_tool"), reqT0);
                 writeReservedSlots(); // self-heal stale cap view
                 return true;
             }
             JSONObject args = env.optJSONObject("args");
             String cmd = args == null ? "" : args.optString("cmd", "");
             if (cmd.isEmpty()) {
-                finish(r, "error", "bad_args");
+                logTiming(r, scanMs, verifyMs, 0, 0,
+                        finish(r, "error", "bad_args"), reqT0);
                 return true;
             }
             int timeout = args.optInt("timeout", 30);
@@ -498,13 +524,16 @@ public class DaemonService extends Service {
             // Persist in-progress before ack: crash => ack-without-res is
             // detectable and never blindly re-executed.
             store.putRecord(r.id, "running", "", r.eventId, false);
-            writeAck(r);
+            long ackT0 = System.currentTimeMillis();
+            writeAck(r, false); // fresh req: ack cannot exist yet, skip query
+            long ackMs = System.currentTimeMillis() - ackT0;
             LogBus.log("exec " + r.id + " shell timeout=" + timeout + "s cmd="
                     + (cmd.length() > 120 ? cmd.substring(0, 120) + "..." : cmd));
             Shell.Result res = Shell.run(cmd, timeout);
             if (res.timedOut) {
                 LogBus.log("exec " + r.id + " TIMEOUT after " + timeout + "s");
-                finish(r, "error", "timeout");
+                logTiming(r, scanMs, verifyMs, ackMs, res.durationMs,
+                        finish(r, "error", "timeout"), reqT0);
                 return true;
             }
             JSONObject body = new JSONObject();
@@ -517,7 +546,8 @@ public class DaemonService extends Service {
             LogBus.log("exec " + r.id + " done exit=" + res.exit
                     + " " + res.durationMs + "ms"
                     + (res.truncated ? " truncated" : ""));
-            finish(r, "ok", body.toString());
+            logTiming(r, scanMs, verifyMs, ackMs, res.durationMs,
+                    finish(r, "ok", body.toString()), reqT0);
         } catch (Exception e) {
             LogBus.log("handleReq " + r.id + " failed: " + e);
             try { finish(r, "error", "exec_error:" + e.getMessage()); }
@@ -540,8 +570,10 @@ public class DaemonService extends Service {
         }
     }
 
-    private void writeAck(ReqEvent r) {
-        if (eventTitleExists("calpipe/1 ack " + r.id)) return;
+    private void writeAck(ReqEvent r) { writeAck(r, true); }
+
+    private void writeAck(ReqEvent r, boolean checkExists) {
+        if (checkExists && eventTitleExists("calpipe/1 ack " + r.id)) return;
         try {
             JSONObject env = new JSONObject();
             env.put("v", 1);
@@ -561,13 +593,25 @@ public class DaemonService extends Service {
         for (Protocol.Event e : events) writeEvent(r.calId, e.title, e.description);
     }
 
-    /** Persist result first, then ack+res, then refresh hb. */
-    private void finish(ReqEvent r, String status, String body) {
+    /** Persist result, write ack+res, then refresh hb asynchronously on
+     *  hbExecutor (never blocks the res path). Returns ack+res write ms. */
+    private long finish(ReqEvent r, String status, String body) {
         pollIntervalMs = POLL_MIN_MS; // executed a req: back to fast scans
         publishPollInterval();
         store.putRecord(r.id, status, body, r.eventId, true);
+        long t0 = System.currentTimeMillis();
         writeAckAndRes(r, status, body);
+        long resMs = System.currentTimeMillis() - t0;
         lastExecInfo = r.id + " " + status;
         writeReservedSlots();
+        return resMs;
+    }
+
+    private void logTiming(ReqEvent r, long scanMs, long verifyMs,
+                           long ackMs, long execMs, long resMs, long reqT0) {
+        LogBus.log("timing " + r.id + " scan=" + scanMs + "ms verify="
+                + verifyMs + "ms ack=" + ackMs + "ms exec=" + execMs
+                + "ms res=" + resMs + "ms total="
+                + (System.currentTimeMillis() - reqT0) + "ms");
     }
 }
