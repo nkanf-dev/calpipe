@@ -152,3 +152,36 @@ Protocol events must never pollute the user's schedule view.
 - Why not far-past (e.g. 1970): some providers reject or clamp old dates,
   and sync engines may drop ancient events. 2099 is safely inside every
   provider's range and outside every human planning horizon.
+
+## 10. Known gaps (2026-12-16 review)
+
+- Which calendar account backs the calpipe calendar: local-only calendar
+  never syncs to the agent side if agent reads via cloud; if agent reads
+  via the paired-phone channel, local is fine and most private. Decide
+  per transport; do not assume.
+- Description budget 4 KB is assumed, not measured. Measure the actual
+  provider (create events of growing size, read back, find truncation).
+- Observer loop: daemon writes ack/res into the same calendar it observes.
+  Must ignore own kinds (ack/res/hb/cap) or it will trigger itself.
+- Replay: a captured req event re-inserted later is stopped by dedupe +
+  exp, but only if executed-id state survives. State store is load-bearing;
+  back it up in app-private storage, never in the calendar.
+- Shell specifics: interactive commands hang until timeout; timeout must
+  kill the process tree, not just the su shell. Output cap needed before
+  chunking (a `logcat -d` can be megabytes; cap at e.g. 256 KB, mark
+  truncated in res). Binary output goes b64, declared in enc.
+- First su invocation prompts on the phone; pairing flow must include
+  granting root to the daemon app once, visibly.
+- Android foreground-service type + battery exemption: without them the
+  daemon dies in doze and hb goes stale; hb staleness is the detection,
+  exemption is the fix.
+- Secret rotation: no protocol yet. Rotation = new secret in app,
+  copy-paste again, old secret invalid immediately. Acceptable for v1,
+  write it down so nobody improvises.
+- All-day events and timezones: 2099-01-01 all-day must not shift a day
+  across timezones on sync; verify on the actual provider, or use a
+  timed event 2099-01-01T00:00Z with duration 1min as fallback.
+- Agent-side poll cost: searching a calendar with hundreds of protocol
+  events every minute is fine; thousands is not. Sweeper is not optional.
+- Multi-phone: id namespace is per sender; cap/hb slots are per phone
+  name. Second phone = new slot names, no protocol change.
