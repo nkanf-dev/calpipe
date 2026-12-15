@@ -78,26 +78,25 @@ public class OverlayService extends Service implements LogBus.Listener {
 
         // Ball: dark disc + status dot + "cp" glyph.
         FrameLayout ballWrap = new FrameLayout(this);
-        int ballSize = Ui.dp(this, 52);
+        int ballSize = Md3.dp(this, 52);
+        Md3.Scheme scheme = Md3.scheme(this);
         GradientDrawable disc = new GradientDrawable();
         disc.setShape(GradientDrawable.OVAL);
-        disc.setColor(0xE61A2129);
-        disc.setStroke(Ui.dp(this, 1), 0xFF2E3B47);
+        disc.setColor(scheme.primaryContainer);
         ballWrap.setBackground(disc);
         TextView glyph = new TextView(this);
         glyph.setText("cp");
-        glyph.setTextColor(Color.WHITE);
-        glyph.setTextSize(15);
-        glyph.setTypeface(null, android.graphics.Typeface.BOLD);
+        Md3.applyType(glyph, Md3.Type.TITLE_MEDIUM);
+        glyph.setTextColor(scheme.onPrimaryContainer);
         glyph.setGravity(Gravity.CENTER);
         ballWrap.addView(glyph, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         ballDot = new View(this);
-        int dotSize = Ui.dp(this, 12);
+        int dotSize = Md3.dp(this, 12);
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dotSize, dotSize);
         dlp.gravity = Gravity.TOP | Gravity.END;
-        dlp.setMargins(0, Ui.dp(this, 2), Ui.dp(this, 2), 0);
+        dlp.setMargins(0, Md3.dp(this, 2), Md3.dp(this, 2), 0);
         ballWrap.addView(ballDot, dlp);
         ball = ballWrap;
         root.addView(ball, new FrameLayout.LayoutParams(ballSize, ballSize));
@@ -105,20 +104,21 @@ public class OverlayService extends Service implements LogBus.Listener {
         // Panel (hidden until tap).
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.rounded(this, 0xF01A2129, 16));
-        int pp = Ui.dp(this, 14);
+        panel.setBackground(Md3.shape(this, scheme.surfaceContainerHigh, Md3.SHAPE_XL));
+        panel.setElevation(Md3.dp(this, 3));
+        int pp = Md3.dp(this, 24);
         panel.setPadding(pp, pp, pp, pp);
         panelHeader = new TextView(this);
-        panelHeader.setTextColor(Color.WHITE);
-        panelHeader.setTextSize(13);
-        panelHeader.setTypeface(null, android.graphics.Typeface.BOLD);
+        Md3.applyType(panelHeader, Md3.Type.TITLE_MEDIUM);
+        panelHeader.setTextColor(scheme.onSurface);
         panel.addView(panelHeader);
         panelBody = new TextView(this);
-        panelBody.setTextColor(0xFFB9CBD9);
-        panelBody.setTextSize(11);
+        panelBody.setTextColor(scheme.onSurfaceVariant);
+        panelBody.setTextSize(12);
+        panelBody.setLineSpacing(0, 1.45f);
         panelBody.setTypeface(android.graphics.Typeface.MONOSPACE);
         panelBody.setMaxLines(10);
-        panelBody.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        panelBody.setPadding(0, Md3.dp(this, 12), 0, Md3.dp(this, 16));
         panel.addView(panelBody);
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -138,7 +138,7 @@ public class OverlayService extends Service implements LogBus.Listener {
         panel.addView(actions);
         panel.setVisibility(View.GONE);
         root.addView(panel, new FrameLayout.LayoutParams(
-                Ui.dp(this, 300), FrameLayout.LayoutParams.WRAP_CONTENT));
+                Md3.dp(this, 300), FrameLayout.LayoutParams.WRAP_CONTENT));
 
         params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -147,8 +147,8 @@ public class OverlayService extends Service implements LogBus.Listener {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.START;
-        params.x = Ui.dp(this, 12);
-        params.y = Ui.dp(this, 160);
+        params.x = Md3.dp(this, 12);
+        params.y = Md3.dp(this, 160);
 
         attachTouch();
         wm.addView(root, params);
@@ -158,7 +158,7 @@ public class OverlayService extends Service implements LogBus.Listener {
     private LinearLayout.LayoutParams weightLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
+        lp.setMargins(Md3.dp(this, 4), 0, Md3.dp(this, 4), 0);
         return lp;
     }
 
@@ -166,10 +166,12 @@ public class OverlayService extends Service implements LogBus.Listener {
         TextView t = new TextView(this);
         t.setText(text);
         t.setGravity(Gravity.CENTER);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(12.5f);
-        t.setBackground(Ui.rounded(this, 0xFF26313D, 10));
-        t.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
+        Md3.Scheme scheme = Md3.scheme(this);
+        Md3.applyType(t, Md3.Type.LABEL_LARGE);
+        t.setTextColor(scheme.primary);
+        t.setBackground(Md3.ripple(this, Color.TRANSPARENT,
+                Md3.withAlpha(scheme.primary, 0.12f), 20));
+        t.setPadding(0, Md3.dp(this, 10), 0, Md3.dp(this, 10));
         t.setOnClickListener(cb);
         return t;
     }
@@ -226,8 +228,8 @@ public class OverlayService extends Service implements LogBus.Listener {
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int w = root.getWidth();
         int targetX = (params.x + w / 2 < screenW / 2)
-                ? Ui.dp(this, 8)
-                : screenW - w - Ui.dp(this, 8);
+                ? Md3.dp(this, 8)
+                : screenW - w - Md3.dp(this, 8);
         ValueAnimator anim = ValueAnimator.ofInt(params.x, targetX);
         anim.setDuration(220);
         anim.setInterpolator(new DecelerateInterpolator());
@@ -241,12 +243,13 @@ public class OverlayService extends Service implements LogBus.Listener {
     private void refresh() {
         boolean running = DaemonService.running;
         boolean executing = LogBus.executing;
-        int color = !running ? 0xFF8FA3B5
-                : executing ? Ui.warn(this) : Ui.accent(this);
+        Md3.Scheme scheme = Md3.scheme(this);
+        int color = !running ? scheme.outline
+                : executing ? scheme.tertiary : scheme.primary;
         GradientDrawable dot = new GradientDrawable();
         dot.setShape(GradientDrawable.OVAL);
         dot.setColor(color);
-        dot.setStroke(Ui.dp(this, 2), 0xFF1A2129);
+        dot.setStroke(Md3.dp(this, 2), scheme.surface);
         if (ballDot != null) ballDot.setBackground(dot);
 
         // Breathing while executing.

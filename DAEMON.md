@@ -122,3 +122,45 @@ switch and visible foreground notification remain mandatory.
 - Not yet verified on device: Shizuku bind/permission/exec round-trip
   (needs Shizuku app installed + started + granted), overlay ball
   gestures, dark mode rendering.
+
+## v2.1: Material Design 3 UI (2026-12-16)
+
+- Decision: MD3 design tokens self-drawn (`Md3.java`), not the
+  com.google.android.material library. The manual build chain
+  (aapt2 link -> javac -> d8) has no dependency resolution; the
+  material AAR drags appcompat/fragment/activity/coordinatorlayout/
+  recyclerview/transition/lifecycle, each with resources needing
+  aapt2 compile+merge and per-package R generation, and its
+  components require AppCompatActivity + a Material3 theme. That is
+  a build-system rewrite (and several MB) for a ~70KB app. The spec
+  is implemented directly instead; zero new dependencies.
+- Tokens: full MD3 color scheme roles (primary/secondary/tertiary/
+  error + containers, surface + surfaceDim/Bright + the five
+  surfaceContainer levels, onSurface/onSurfaceVariant, outline/
+  outlineVariant, inverse*), baseline purple light+dark; dynamic
+  color on API 31+ maps system_accent1/2/3 + system_neutral1/2
+  tonal palettes onto roles by tone (AOSP mapping), baseline below
+  31 or if the OEM palettes are missing. Typography scale
+  (display/headline/title/body/label with size/line-height/weight/
+  tracking), shape scale (4/8/12/16/28/full), state layers via
+  ripple at 12% + pressed overlay colors, 4dp spacing grid,
+  16dp page margins.
+- Components: small top app bar (64dp, titleLarge), navigation bar
+  (80dp, surfaceContainer, 64x32 secondaryContainer indicator pill,
+  drawn 24dp icons, labelMedium), filled/tonal/outlined/text/error
+  buttons (40dp, pill, labelLarge), filled + elevated cards
+  (shape medium 12), segmented button (outlined container, check
+  icon + secondaryContainer on selected), MD3 switch (52x32 track,
+  16->24 thumb with check), outlined text field (shape extraSmall,
+  primary focus stroke), list items with inset dividers, snackbar
+  (inverseSurface, shape extraSmall, above nav bar).
+- Overlay ball/panel use the same tokens: primaryContainer disc,
+  onPrimaryContainer glyph, status dot primary (running) / tertiary
+  (executing, breathing) / outline (stopped), panel
+  surfaceContainerHigh shape extraLarge 28 with text buttons.
+- Function unchanged: daemon logic, backend switching, secret,
+  log, start/stop. Status dot colors are now scheme roles instead
+  of fixed green/amber.
+- Not yet verified on device: dynamic color actually applying on
+  OEM skins (system palettes may be wallpaper-derived or OEM-tinted),
+  light/dark rendering, switch/segmented/snackbar feel.
