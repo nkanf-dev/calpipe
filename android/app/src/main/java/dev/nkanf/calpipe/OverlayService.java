@@ -58,9 +58,10 @@ public class OverlayService extends Service implements LogBus.Listener {
         PendingIntent pi = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
+        Strings.init(this);
         Notification n = new Notification.Builder(this, "calpipe")
                 .setContentTitle("calpipe overlay")
-                .setContentText("floating status ball; long-press ball to close")
+                .setContentText(Strings.t("overlay_notif"))
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(pi)
                 .setOngoing(true)
@@ -76,24 +77,25 @@ public class OverlayService extends Service implements LogBus.Listener {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         root = new FrameLayout(this);
 
-        // Ball: dark disc + status dot + "cp" glyph.
+        // Ball: translucent disc + status dot + calpipe mark.
         FrameLayout ballWrap = new FrameLayout(this);
-        int ballSize = Md3.dp(this, 52);
+        int ballSize = Md3.dp(this, 44);
         Md3.Scheme scheme = Md3.scheme(this);
         GradientDrawable disc = new GradientDrawable();
         disc.setShape(GradientDrawable.OVAL);
-        disc.setColor(scheme.primaryContainer);
+        disc.setColor(Md3.withAlpha(scheme.primaryContainer, 0.85f));
         ballWrap.setBackground(disc);
-        TextView glyph = new TextView(this);
-        glyph.setText("cp");
-        Md3.applyType(glyph, Md3.Type.TITLE_MEDIUM);
-        glyph.setTextColor(scheme.onPrimaryContainer);
-        glyph.setGravity(Gravity.CENTER);
-        ballWrap.addView(glyph, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        ballWrap.setElevation(Md3.dp(this, 3));
+        Logo.LogoView glyph = new Logo.LogoView(this,
+                Color.TRANSPARENT, scheme.primary,
+                scheme.onPrimaryContainer);
+        int glyphSize = Md3.dp(this, 36);
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(
+                glyphSize, glyphSize);
+        glp.gravity = Gravity.CENTER;
+        ballWrap.addView(glyph, glp);
         ballDot = new View(this);
-        int dotSize = Md3.dp(this, 12);
+        int dotSize = Md3.dp(this, 10);
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dotSize, dotSize);
         dlp.gravity = Gravity.TOP | Gravity.END;
         dlp.setMargins(0, Md3.dp(this, 2), Md3.dp(this, 2), 0);
@@ -104,9 +106,11 @@ public class OverlayService extends Service implements LogBus.Listener {
         // Panel (hidden until tap).
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Md3.shape(this, scheme.surfaceContainerHigh, Md3.SHAPE_XL));
+        panel.setBackground(Md3.shape(this,
+                Md3.withAlpha(scheme.surfaceContainerHigh, 0.88f),
+                Md3.SHAPE_L));
         panel.setElevation(Md3.dp(this, 3));
-        int pp = Md3.dp(this, 24);
+        int pp = Md3.dp(this, 14);
         panel.setPadding(pp, pp, pp, pp);
         panelHeader = new TextView(this);
         Md3.applyType(panelHeader, Md3.Type.TITLE_MEDIUM);
@@ -114,21 +118,21 @@ public class OverlayService extends Service implements LogBus.Listener {
         panel.addView(panelHeader);
         panelBody = new TextView(this);
         panelBody.setTextColor(scheme.onSurfaceVariant);
-        panelBody.setTextSize(12);
-        panelBody.setLineSpacing(0, 1.45f);
+        panelBody.setTextSize(11);
+        panelBody.setLineSpacing(0, 1.35f);
         panelBody.setTypeface(android.graphics.Typeface.MONOSPACE);
-        panelBody.setMaxLines(10);
-        panelBody.setPadding(0, Md3.dp(this, 12), 0, Md3.dp(this, 16));
+        panelBody.setMaxLines(14);
+        panelBody.setPadding(0, Md3.dp(this, 8), 0, Md3.dp(this, 10));
         panel.addView(panelBody);
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        TextView open = panelButton("Open app", v -> {
+        TextView open = panelButton(Strings.t("open_app"), v -> {
             Intent i = new Intent(this, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         });
-        TextView collapse = panelButton("Collapse", v -> setExpanded(false));
-        TextView close = panelButton("Close", v -> {
+        TextView collapse = panelButton(Strings.t("collapse"), v -> setExpanded(false));
+        TextView close = panelButton(Strings.t("close"), v -> {
             new Store(this).setOverlayEnabled(false);
             stopSelf();
         });
@@ -138,7 +142,7 @@ public class OverlayService extends Service implements LogBus.Listener {
         panel.addView(actions);
         panel.setVisibility(View.GONE);
         root.addView(panel, new FrameLayout.LayoutParams(
-                Md3.dp(this, 300), FrameLayout.LayoutParams.WRAP_CONTENT));
+                Md3.dp(this, 272), FrameLayout.LayoutParams.WRAP_CONTENT));
 
         params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -171,7 +175,7 @@ public class OverlayService extends Service implements LogBus.Listener {
         t.setTextColor(scheme.primary);
         t.setBackground(Md3.ripple(this, Color.TRANSPARENT,
                 Md3.withAlpha(scheme.primary, 0.12f), 20));
-        t.setPadding(0, Md3.dp(this, 10), 0, Md3.dp(this, 10));
+        t.setPadding(0, Md3.dp(this, 7), 0, Md3.dp(this, 7));
         t.setOnClickListener(cb);
         return t;
     }
@@ -278,15 +282,40 @@ public class OverlayService extends Service implements LogBus.Listener {
                 + " · " + LogBus.backendInfo);
         StringBuilder sb = new StringBuilder();
         sb.append("hb ").append(hbAge < 0 ? "—" : hbAge + "s ago")
-          .append(" · last ").append(DaemonService.lastExecInfo).append('\n');
-        List<String> lines = LogBus.snapshot();
-        int from = Math.max(0, lines.size() - 8);
-        for (int i = from; i < lines.size(); i++)
-            sb.append(lines.get(i)).append('\n');
+          .append(" · ").append(DaemonService.lastExecInfo);
+        java.util.List<LogBus.CmdEntry> cmds = LogBus.cmdSnapshot();
+        if (!cmds.isEmpty()) {
+            sb.append("\n— ").append(Strings.t("recent_commands"));
+            int from = Math.max(0, cmds.size() - 3);
+            for (int i = cmds.size() - 1; i >= from; i--) {
+                LogBus.CmdEntry e = cmds.get(i);
+                sb.append("\n").append(e.time())
+                  .append(" exit=").append(e.exit)
+                  .append(' ').append(e.durationMs).append("ms")
+                  .append("\n$ ").append(oneLine(e.cmd, 64));
+                String out = !e.stdout.isEmpty() ? e.stdout : e.stderr;
+                if (!out.isEmpty())
+                    sb.append("\n").append(oneLine(out.strip(), 96));
+            }
+        } else {
+            List<String> lines = LogBus.snapshot();
+            int from = Math.max(0, lines.size() - 6);
+            for (int i = from; i < lines.size(); i++)
+                sb.append('\n').append(lines.get(i));
+        }
         panelBody.setText(sb.toString().trim());
     }
 
+    private static String oneLine(String s, int max) {
+        String t = s.replace('\n', ' ').strip();
+        return t.length() > max ? t.substring(0, max) + "…" : t;
+    }
+
     @Override public void onLog(String line) {
+        handler.post(this::refresh);
+    }
+
+    @Override public void onCmd(LogBus.CmdEntry e) {
         handler.post(this::refresh);
     }
 

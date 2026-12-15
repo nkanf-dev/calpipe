@@ -9,7 +9,62 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Shared in-process log: MainActivity and OverlayService both render it. */
 public final class LogBus {
-    public interface Listener { void onLog(String line); }
+    public interface Listener {
+        void onLog(String line);
+        default void onCmd(CmdEntry e) {}
+    }
+
+    /** One executed (or rejected) shell command: input and output.
+     *  This is what the log page is for. */
+    public static final class CmdEntry {
+        public final long ts;
+        public final String id, backend, cmd, status, stdout, stderr;
+        public final int exit;
+        public final long durationMs;
+        public final boolean truncated;
+        public CmdEntry(String id, String backend, String cmd, String status,
+                        int exit, long durationMs, String stdout, String stderr,
+                        boolean truncated) {
+            this.ts = System.currentTimeMillis();
+            this.id = id; this.backend = backend; this.cmd = cmd;
+            this.status = status; this.exit = exit;
+            this.durationMs = durationMs;
+            this.stdout = stdout == null ? "" : stdout;
+            this.stderr = stderr == null ? "" : stderr;
+            this.truncated = truncated;
+        }
+        public String time() {
+            return new SimpleDateFormat("HH:mm:ss", Locale.US)
+                    .format(new Date(ts));
+        }
+        public String toText() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(time()).append(' ').append(id)
+              .append(" [").append(backend).append("] exit=").append(exit)
+              .append(' ').append(durationMs).append("ms");
+            if (!"ok".equals(status)) sb.append(' ').append(status);
+            if (truncated) sb.append(" truncated");
+            sb.append("\n$ ").append(cmd);
+            if (!stdout.isEmpty()) sb.append("\n").append(stdout.stripTrailing());
+            if (!stderr.isEmpty()) sb.append("\n[stderr] ")
+                    .append(stderr.stripTrailing());
+            return sb.toString();
+        }
+    }
+
+    private static final List<CmdEntry> CMDS = new ArrayList<>();
+
+    public static synchronized void logCmd(CmdEntry e) {
+        CMDS.add(e);
+        if (CMDS.size() > 100) CMDS.remove(0);
+        for (Listener l : LISTENERS) l.onCmd(e);
+    }
+
+    public static synchronized List<CmdEntry> cmdSnapshot() {
+        return new ArrayList<>(CMDS);
+    }
+
+    public static synchronized void clearCmds() { CMDS.clear(); }
 
     private static final List<String> LINES = new ArrayList<>();
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();

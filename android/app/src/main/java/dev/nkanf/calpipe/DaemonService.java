@@ -37,7 +37,7 @@ import java.util.regex.Matcher;
  * into the req's calendar, hb/cap reserved slots in the calpipe calendar.
  */
 public class DaemonService extends Service {
-    public static final String VERSION = "2.1";
+    public static final String VERSION = "2.2";
     public static final String ACTION_SCAN_NOW = "dev.nkanf.calpipe.SCAN_NOW";
     static final long ALL_DAY_2099_UTC = 4070908800000L;
     static final long POLL_MS = 2_000;
@@ -527,6 +527,9 @@ public class DaemonService extends Service {
                     + (cmd.length() > 120 ? cmd.substring(0, 120) + "..." : cmd));
             Shell.Result res = Backends.current(store).run(cmd, timeout);
             if (res.timedOut) {
+                LogBus.logCmd(new LogBus.CmdEntry(r.id, store.backend(), cmd,
+                        "timeout", res.exit, res.durationMs,
+                        res.stdout, res.stderr, res.truncated));
                 LogBus.log("exec " + r.id + " TIMEOUT after " + timeout + "s");
                 logTiming(r, scanMs, verifyMs, ackMs, res.durationMs,
                         finish(r, "error", "timeout"), reqT0);
@@ -538,6 +541,9 @@ public class DaemonService extends Service {
             body.put("stderr", res.stderr);
             body.put("truncated", res.truncated);
             body.put("duration_ms", res.durationMs);
+            LogBus.logCmd(new LogBus.CmdEntry(r.id, store.backend(), cmd,
+                    "ok", res.exit, res.durationMs,
+                    res.stdout, res.stderr, res.truncated));
             lastExecInfo = r.id + " exit=" + res.exit + " " + res.durationMs + "ms";
             LogBus.log("exec " + r.id + " done exit=" + res.exit
                     + " " + res.durationMs + "ms"

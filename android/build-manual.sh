@@ -10,8 +10,10 @@ BT=$SDK/build-tools/34.0.0
 AJAR=$SDK/platforms/android-34/android.jar
 OUT=app/build/manual
 rm -rf $OUT && mkdir -p $OUT/classes $OUT/dex
-$BT/aapt2 link -o $OUT/base.apk -I $AJAR --manifest app/src/main/AndroidManifest.xml \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 8 --version-name 2.1-daemon
+# Resources (adaptive icon): compile res/ then link with the manifest.
+$BT/aapt2 compile --dir app/src/main/res -o $OUT/res.zip
+$BT/aapt2 link -o $OUT/base.apk -I $AJAR --manifest app/src/main/AndroidManifest.xml $OUT/res.zip \
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 9 --version-name 2.2-daemon
 # Shizuku API 13.1.5 classes.jar vendored in libs/ (official Maven Central
 # aars: api/aidl/shared/provider, MIT). Manual chain has no dependency
 # resolution, so jars go on both javac classpath and d8 input.

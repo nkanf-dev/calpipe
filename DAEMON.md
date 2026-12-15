@@ -164,3 +164,32 @@ switch and visible foreground notification remain mandatory.
 - Not yet verified on device: dynamic color actually applying on
   OEM skins (system palettes may be wallpaper-derived or OEM-tinted),
   light/dark rendering, switch/segmented/snackbar feel.
+
+## v2.2 (2026-12-16): overlay, command log, i18n, guide, icon
+
+- Overlay: translucent (ball disc 85% alpha, panel 88%), compact
+  (44dp ball, 272dp panel, 14dp padding, 11sp body). Panel shows the
+  3 most recent commands with input + first output line.
+- Command log is structured (`LogBus.CmdEntry`): time, id, backend,
+  cmd原文, exit, duration, stdout/stderr, truncated flag. Log page
+  filters all / commands / system; command cards newest-first,
+  output preview 6 lines / 600 chars, tap to expand full. Daemon
+  records entries on exec completion and timeout. Log content is
+  never translated.
+- i18n: `Strings.java` zh/en table, follows system language,
+  Settings override system/中文/English (recreates activity).
+  All UI copy goes through the table.
+- First-run guide: 5 steps (what / permissions / secret / backend /
+  start), each action inline and skippable, completion persisted
+  (`guide_done`), replayable from Settings. Calendar permission is
+  no longer auto-requested before the guide.
+- Icon: adaptive icon, vector foreground
+  `res/drawable/ic_launcher_foreground.xml` — calendar page holding
+  a terminal prompt, pipe elbow leaving lower-right, MD3 baseline
+  purple on primaryContainer. Same geometry drawn in code
+  (`Logo.java`) for overlay ball (replaces "cp"), guide, top bar.
+  Manual build now runs `aapt2 compile` on res/ before link.
+- Not yet verified on device: guide flow + permission intents from
+  inside it, language switch recreate, overlay translucency
+  readability over busy backgrounds, icon masking (circle/squircle)
+  on the launcher, command-card expand with very long output.

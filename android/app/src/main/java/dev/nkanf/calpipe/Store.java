@@ -60,6 +60,12 @@ public final class Store {
 
     public boolean enabled() { return prefs().getBoolean("enabled", false); }
 
+    public boolean guideDone() { return prefs().getBoolean("guide_done", false); }
+
+    public void setGuideDone(boolean d) {
+        prefs().edit().putBoolean("guide_done", d).apply();
+    }
+
     public void setEnabled(boolean e) {
         prefs().edit().putBoolean("enabled", e).apply();
     }
