@@ -185,3 +185,24 @@ Protocol events must never pollute the user's schedule view.
   events every minute is fine; thousands is not. Sweeper is not optional.
 - Multi-phone: id namespace is per sender; cap/hb slots are per phone
   name. Second phone = new slot names, no protocol change.
+
+## 11. Measured on device (Android, 2026-12-16)
+
+- Calendars: 7 total. id=1 local account (type LOCAL), rest com.heytap
+  (birthday/anniversary/countdown defaults, one named course calendar,
+  one Unknown). No Google calendar. Agent-side writes via the paired-phone
+  channel land in the heytap course calendar by default; calendar_id must
+  be specified explicitly to target a chosen calendar.
+- Description size: 1KB/4KB/16KB/64KB/256KB all wrote and read back with
+  matching SHA-256, no truncation locally. The 4 KB chunk budget is
+  therefore very conservative for local transport; keep chunks but raise
+  budget after sync-path measurement (local write != synced read).
+- All-day 2099-01-01: dtstart=4070908800000 (2099-01-01T00:00Z),
+  tz=UTC, allDay=1. No day shift locally.
+- su: exit 0, ~130-160ms per invocation. Root shell tool latency floor
+  is dominated by su spawn, fine for tool calls.
+- ContentObserver fires on external changes (delete probe observed).
+  External-create latency probe: event 278 created by agent at
+  00:17:11 CST, awaiting device-side onChange timestamp.
+- Permission note: calendars listed 0 until READ_CALENDAR actually
+  granted; after grant, 7 listed immediately. No account-layer block.
