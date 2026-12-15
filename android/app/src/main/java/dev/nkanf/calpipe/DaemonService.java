@@ -31,18 +31,24 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 
 /**
- * calpipe daemon v1: foreground service, ContentObserver + 30s poll scan,
+ * calpipe daemon: foreground service, ContentObserver + adaptive-backoff
+ * poll scan (1s doubling to 16s cap on empty scans; reset on observer
+ * change, executed req, or manual trigger),
  * HMAC-verified req execution (single tool: root shell), ack/res writeback
  * into the req's calendar, hb/cap reserved slots in the calpipe calendar.
  */
 public class DaemonService extends Service {
-    public static final String VERSION = "1.0";
+    public static final String VERSION = "1.1";
+    public static final String ACTION_SCAN_NOW = "dev.nkanf.calpipe.SCAN_NOW";
     static final long ALL_DAY_2099_UTC = 4070908800000L;
-    private static final long POLL_MS = 30_000;
+    static final long POLL_MIN_MS = 1_000;
+    static final long POLL_MAX_MS = 16_000;
     private static final long HB_MS = 5 * 60_000;
 
     public static volatile boolean running = false;
     public static volatile String lastExecInfo = "none yet";
+    /** Next scan delay; mirrored to LogBus for overlay/panel display. */
+    public static volatile long currentPollMs = POLL_MIN_MS;
 
     private Store store;
     private Handler handler;
@@ -52,13 +58,56 @@ public class DaemonService extends Service {
     private final Set<Long> badMacLogged = new HashSet<>();
     private long dedicatedCalId = -1;
     private boolean noSecretLogged = false;
+    // Backoff state; scanInFlight/rescanPending are handler-thread only,
+    // pollIntervalMs is also reset from finish() on the executor thread.
+    private volatile long pollIntervalMs = POLL_MIN_MS;
+    private boolean scanInFlight = false;
+    private boolean rescanPending = false;
 
     private final Runnable poller = new Runnable() {
         @Override public void run() {
-            scan();
-            handler.postDelayed(this, POLL_MS);
+            scanInFlight = true;
+            executor.execute(() -> {
+                boolean acted = doScan();
+                handler.post(() -> onScanDone(acted));
+            });
         }
     };
+
+    private void publishPollInterval() {
+        currentPollMs = pollIntervalMs;
+        LogBus.scanIntervalMs = pollIntervalMs;
+    }
+
+    private void onScanDone(boolean acted) {
+        scanInFlight = false;
+        if (!running) return;
+        if (acted || rescanPending) {
+            pollIntervalMs = POLL_MIN_MS;
+        } else if (pollIntervalMs < POLL_MAX_MS) {
+            pollIntervalMs = Math.min(POLL_MAX_MS, pollIntervalMs * 2);
+            LogBus.log("scan empty; next scan in " + pollIntervalMs / 1000 + "s");
+        }
+        publishPollInterval();
+        if (rescanPending) {
+            rescanPending = false;
+            handler.postDelayed(poller, 500);
+        } else {
+            handler.postDelayed(poller, pollIntervalMs);
+        }
+    }
+
+    /** Reset backoff to 1s and scan soon. Handler thread only. */
+    private void triggerScan(long delayMs) {
+        pollIntervalMs = POLL_MIN_MS;
+        publishPollInterval();
+        handler.removeCallbacks(poller);
+        if (scanInFlight) {
+            rescanPending = true;
+        } else {
+            handler.postDelayed(poller, delayMs);
+        }
+    }
     private final Runnable hbTicker = new Runnable() {
         @Override public void run() {
             writeReservedSlots();
@@ -81,12 +130,12 @@ public class DaemonService extends Service {
         observer = new ContentObserver(handler) {
             @Override public void onChange(boolean selfChange, Uri uri) {
                 LogBus.lastObserverMs = System.currentTimeMillis();
-                handler.removeCallbacks(scanSoon);
-                handler.postDelayed(scanSoon, 500);
+                triggerScan(500);
             }
         };
         getContentResolver().registerContentObserver(
                 CalendarContract.Events.CONTENT_URI, true, observer);
+        publishPollInterval();
         handler.post(poller);
         handler.postDelayed(hbTicker, HB_MS);
         LogBus.log("daemon v" + VERSION + " started, dedicatedCal=" + dedicatedCalId
@@ -94,9 +143,12 @@ public class DaemonService extends Service {
                         : "set"));
     }
 
-    private final Runnable scanSoon = this::scan;
-
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_SCAN_NOW.equals(intent.getAction())) {
+            startForeground(2, buildNotification());
+            LogBus.log("manual scan trigger; backoff reset");
+            triggerScan(0);
+        }
         return START_STICKY;
     }
 
@@ -105,7 +157,7 @@ public class DaemonService extends Service {
         LogBus.daemonState = "stopped";
         handler.removeCallbacks(poller);
         handler.removeCallbacks(hbTicker);
-        handler.removeCallbacks(scanSoon);
+        LogBus.scanIntervalMs = 0;
         if (observer != null)
             getContentResolver().unregisterContentObserver(observer);
         if (executor != null) executor.shutdownNow();
@@ -297,7 +349,9 @@ public class DaemonService extends Service {
                 hb.put("battery", batteryPercent());
                 hb.put("last_executed_id", store.lastExecutedId());
                 hb.put("ts", System.currentTimeMillis() / 1000);
-                hb.put("poll_interval_s", POLL_MS / 1000);
+                hb.put("poll_interval_s", currentPollMs / 1000);
+                hb.put("poll_min_s", POLL_MIN_MS / 1000);
+                hb.put("poll_max_s", POLL_MAX_MS / 1000);
                 hb.put("secret_set", !secret.isEmpty());
                 upsertReserved("calpipe/1 hb phone",
                         Protocol.signToDescription(hb, secret));
@@ -326,8 +380,10 @@ public class DaemonService extends Service {
         String id, description;
     }
 
-    private void scan() {
-        executor.execute(() -> {
+    /** One scan pass. Returns true if any req was acted on (executed or
+     *  result rewritten); already-done/ignored reqs count as empty so a
+     *  lingering req event does not pin the interval at 1s. */
+    private boolean doScan() {
             List<ReqEvent> reqs = new ArrayList<>();
             try (Cursor c = getContentResolver().query(
                     CalendarContract.Events.CONTENT_URI,
@@ -349,20 +405,21 @@ public class DaemonService extends Service {
                 }
             } catch (Exception e) {
                 LogBus.log("scan failed: " + e);
-                return;
+                return false;
             }
-            for (ReqEvent r : reqs) handleReq(r);
-        });
+            boolean acted = false;
+            for (ReqEvent r : reqs) acted |= handleReq(r);
+            return acted;
     }
 
-    private void handleReq(ReqEvent r) {
+    private boolean handleReq(ReqEvent r) {
         String secret = store.secret();
         if (secret.isEmpty()) {
             if (!noSecretLogged) {
                 LogBus.log("req " + r.id + " seen but no secret set; ignoring reqs");
                 noSecretLogged = true;
             }
-            return;
+            return false;
         }
         noSecretLogged = false;
         JSONObject env;
@@ -371,20 +428,20 @@ public class DaemonService extends Service {
         } catch (Exception e) {
             if (badMacLogged.add(r.eventId))
                 LogBus.log("req " + r.id + " description not JSON; ignoring");
-            return;
+            return false;
         }
         if (env.optInt("v", 0) != 1 || !Protocol.verify(env, secret)) {
             // No res for bad MAC: no oracle for injectors (PROTOCOL.md s6).
             if (badMacLogged.add(r.eventId))
                 LogBus.log("req " + r.id + " bad MAC/version; ignoring");
-            return;
+            return false;
         }
         long nowSec = System.currentTimeMillis() / 1000;
         long notBefore = env.optLong("not_before", 0);
-        if (notBefore > nowSec) return; // future-scheduled; later scan picks it up
+        if (notBefore > nowSec) return false; // future-scheduled; later scan picks it up
 
         synchronized (inFlight) {
-            if (inFlight.contains(r.id)) return;
+            if (inFlight.contains(r.id)) return false;
         }
         JSONObject rec = store.executedRecord(r.id);
         if (rec != null && rec.optBoolean("done")) {
@@ -396,7 +453,7 @@ public class DaemonService extends Service {
                     writeAckAndRes(r, rec.optString("status", "ok"),
                             rec.optString("body", ""));
                 }
-                return;
+                return false;
             }
             // Duplicate req (new event, same id): rewrite stored result,
             // never re-execute.
@@ -405,14 +462,14 @@ public class DaemonService extends Service {
                     rec.optString("body", ""));
             store.putRecord(r.id, rec.optString("status", "ok"),
                     rec.optString("body", ""), r.eventId, true);
-            return;
+            return true;
         }
         if (rec != null && !rec.optBoolean("done")) {
             // Crashed mid-execution previously: definitive error, no retry.
             String body = "exec_error:interrupted";
             writeAckAndRes(r, "error", body);
             store.putRecord(r.id, "error", body, r.eventId, true);
-            return;
+            return true;
         }
 
         synchronized (inFlight) { inFlight.add(r.id); }
@@ -420,19 +477,19 @@ public class DaemonService extends Service {
             long exp = env.optLong("exp", 0);
             if (exp > 0 && nowSec > exp) {
                 finish(r, "error", "expired");
-                return;
+                return true;
             }
             String tool = env.optString("tool", "");
             if (!"shell".equals(tool)) {
                 finish(r, "error", "unknown_tool");
                 writeReservedSlots(); // self-heal stale cap view
-                return;
+                return true;
             }
             JSONObject args = env.optJSONObject("args");
             String cmd = args == null ? "" : args.optString("cmd", "");
             if (cmd.isEmpty()) {
                 finish(r, "error", "bad_args");
-                return;
+                return true;
             }
             int timeout = args.optInt("timeout", 30);
             if (timeout <= 0) timeout = 30;
@@ -448,7 +505,7 @@ public class DaemonService extends Service {
             if (res.timedOut) {
                 LogBus.log("exec " + r.id + " TIMEOUT after " + timeout + "s");
                 finish(r, "error", "timeout");
-                return;
+                return true;
             }
             JSONObject body = new JSONObject();
             body.put("exit", res.exit);
@@ -468,6 +525,7 @@ public class DaemonService extends Service {
         } finally {
             synchronized (inFlight) { inFlight.remove(r.id); }
         }
+        return true;
     }
 
     private boolean anyChunkExists(String id) {
@@ -505,6 +563,8 @@ public class DaemonService extends Service {
 
     /** Persist result first, then ack+res, then refresh hb. */
     private void finish(ReqEvent r, String status, String body) {
+        pollIntervalMs = POLL_MIN_MS; // executed a req: back to fast scans
+        publishPollInterval();
         store.putRecord(r.id, status, body, r.eventId, true);
         writeAckAndRes(r, status, body);
         lastExecInfo = r.id + " " + status;

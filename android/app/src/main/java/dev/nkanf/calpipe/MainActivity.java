@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
@@ -32,6 +34,13 @@ public class MainActivity extends Activity implements LogBus.Listener {
     private ScrollView scroll;
     private EditText secretInput;
     private Store store;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable statusTicker = new Runnable() {
+        @Override public void run() {
+            refreshStatus();
+            uiHandler.postDelayed(this, 1000);
+        }
+    };
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -42,9 +51,11 @@ public class MainActivity extends Activity implements LogBus.Listener {
         LogBus.log("calpipe daemon v" + DaemonService.VERSION + " panel");
         if (!hasCalPerm()) requestCalPerms();
         refreshStatus();
+        uiHandler.post(statusTicker);
     }
 
     @Override protected void onDestroy() {
+        uiHandler.removeCallbacks(statusTicker);
         LogBus.removeListener(this);
         super.onDestroy();
     }
@@ -78,6 +89,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
 
         btn(root, "Start daemon", v -> startDaemon());
         btn(root, "Stop daemon (kill switch)", v -> stopDaemon());
+        btn(root, "Scan now (reset backoff)", v -> scanNow());
 
         secretInput = new EditText(this);
         secretInput.setHint("paste secret here");
@@ -136,6 +148,9 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 + "battery exemption: " + (exempt ? "yes" : "NO")
                 + "  overlay perm: " + (Settings.canDrawOverlays(this)
                         ? "yes" : "no") + "\n"
+                + "scan interval: " + (DaemonService.running
+                        ? DaemonService.currentPollMs / 1000 + "s (backoff 1-16s)"
+                        : "off") + "\n"
                 + "last exec: " + DaemonService.lastExecInfo);
     }
 
@@ -149,6 +164,17 @@ public class MainActivity extends Activity implements LogBus.Listener {
         startForegroundService(new Intent(this, DaemonService.class));
         LogBus.log("daemon start requested");
         refreshStatus();
+    }
+
+    private void scanNow() {
+        if (!DaemonService.running) {
+            LogBus.log("scan now: daemon not running");
+            return;
+        }
+        Intent i = new Intent(this, DaemonService.class)
+                .setAction(DaemonService.ACTION_SCAN_NOW);
+        startForegroundService(i);
+        LogBus.log("manual scan requested");
     }
 
     private void stopDaemon() {

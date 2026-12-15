@@ -18,6 +18,8 @@ public final class LogBus {
     public static volatile long lastObserverMs = 0;
     public static volatile long serviceStartMs = 0;
     public static volatile String daemonState = "stopped";
+    /** Current daemon scan interval ms; 0 when daemon stopped. */
+    public static volatile long scanIntervalMs = 0;
 
     private LogBus() {}
 

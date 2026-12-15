@@ -126,7 +126,10 @@ public class OverlayService extends Service implements LogBus.Listener {
         long up = (now - LogBus.serviceStartMs) / 1000;
         String hb = LogBus.lastObserverMs == 0 ? "no observer event yet"
                 : "last observer " + (now - LogBus.lastObserverMs) / 1000 + "s ago";
-        header.setText("calpipe daemon=" + LogBus.daemonState + " · up " + up + "s · " + hb);
+        String scan = LogBus.scanIntervalMs == 0 ? "scan off"
+                : "scan " + LogBus.scanIntervalMs / 1000 + "s";
+        header.setText("calpipe daemon=" + LogBus.daemonState + " · " + scan
+                + " · up " + up + "s · " + hb);
         List<String> lines = LogBus.snapshot();
         StringBuilder sb = new StringBuilder();
         int from = Math.max(0, lines.size() - 10);

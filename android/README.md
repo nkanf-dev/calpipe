@@ -1,6 +1,6 @@
 # calpipe daemon v1 (Android)
 
-Foreground-service daemon: ContentObserver + 30s poll scan for
+Foreground-service daemon: ContentObserver + adaptive-backoff poll scan (1s doubling to 16s cap) for
 `calpipe/1 req` events across all calendars, HMAC-SHA256 verification
 (canonical JSON identical to the Python agent package; cross-verified),
 single tool `shell` via su (timeout default 30s, max 300s, output cap
