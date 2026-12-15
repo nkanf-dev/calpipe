@@ -23,16 +23,17 @@ final class Strings {
     }
 
     static {
-        put("tagline", "日历上的 shell · v%s", "shell over calendar · v%s");
+        put("tagline", "日历 shell 通道 v%s", "shell over calendar v%s");
         put("nav_status", "状态", "Status");
         put("nav_log", "日志", "Log");
         put("nav_settings", "设置", "Settings");
+        put("nav_features", "功能", "Features");
         put("running", "运行中", "Running");
         put("executing", "执行中", "Executing");
         put("stopped", "已停止", "Stopped");
         put("backend_line", "后端：%s", "Backend: %s");
-        put("meta_line", "密钥 %s · 扫描 %s · 电量 %d%%\n心跳 %s · 日历权限 %s",
-                "Secret %s · scan %s · battery %d%%\nHeartbeat %s · calendar permission %s");
+        put("meta_line", "密钥 %s，扫描 %s，电量 %d%%\n心跳 %s，日历权限 %s",
+                "Secret %s, scan %s, battery %d%%\nHeartbeat %s, calendar permission %s");
         put("secret_set", "已设置", "set");
         put("secret_not_set", "未设置", "NOT SET");
         put("scan_on", "2s + observer", "2s + observer");
@@ -62,6 +63,35 @@ final class Strings {
         put("exit_label", "exit %d", "exit %d");
         put("truncated", "输出已截断", "truncated");
         put("no_output", "（无输出）", "(no output)");
+        // features page (xxx over calpipe extensions)
+        put("features_intro", "calpipe 是传输层，扩展功能都跑在同一条日历管道上。下面是已接入和规划中的能力，后续扩展会继续加在这里。",
+                "calpipe is the transport; extensions all run over the same calendar pipe. Below is what is wired up and what is planned. New extensions will land here.");
+        put("feat_available", "可用", "Available");
+        put("feat_experimental", "实验", "Experimental");
+        put("feat_planned", "规划中", "Planned");
+        put("feat_shell_title", "Shell",
+                "Shell");
+        put("feat_shell_desc", "基础能力。agent 发来带签名的请求，daemon 以 root 或 Shizuku 身份执行命令并写回结果。所有扩展都建立在它之上。",
+                "The base capability. The agent sends a signed request; the daemon runs the command as root or Shizuku and writes the result back. Every extension builds on this.");
+        put("feat_shell_action", "后端设置", "Backend settings");
+        put("feat_mcp_title", "MCP over calpipe",
+                "MCP over calpipe");
+        put("feat_mcp_desc", "把 calpipe 暴露成 MCP server：tools/list 对应 daemon 的能力声明，tools/call 对应请求和结果。agent 侧适配层已就绪，传输仍由主 agent 搬运日历事件。",
+                "Expose calpipe as an MCP server: tools/list maps to the daemon capability declaration, tools/call maps to request and result. The agent-side adapter is ready; calendar events are still ferried by the main agent.");
+        put("feat_mcp_action", "复制启动命令", "Copy launch command");
+        put("feat_mcp_copied", "MCP 启动命令已复制", "MCP launch command copied");
+        put("feat_http_title", "HTTP over calpipe",
+                "HTTP over calpipe");
+        put("feat_http_desc", "通过日历管道发 HTTP 请求：手机替 agent 访问只在手机网络里可达的服务。协议设计已完成，daemon 侧待实现。",
+                "Send HTTP requests through the calendar pipe: the phone reaches services only visible from its network. Protocol design is done; daemon side is next.");
+        put("feat_file_title", "文件传输",
+                "File transfer");
+        put("feat_file_desc", "小文件现在就能走 shell 分片传输。大文件需要带外通道，避免字节灌进 agent 上下文，方案待定。",
+                "Small files already move via shell chunking. Large files need an out-of-band channel so bytes do not flood the agent context; approach TBD.");
+        put("feat_more_title", "更多扩展",
+                "More extensions");
+        put("feat_more_desc", "通知、短信、传感器等手机能力都可以做成 calpipe tool，按同样的请求和结果协议接入。",
+                "Notifications, SMS, sensors and other phone capabilities can all become calpipe tools over the same request and result protocol.");
         // settings
         put("shell_backend", "Shell 后端", "Shell backend");
         put("request_shizuku", "申请 Shizuku 权限", "Request Shizuku permission");
@@ -108,8 +138,8 @@ final class Strings {
                 "calpipe uses calendar events as a message queue: the agent writes a signed request into the calendar, the daemon on this phone runs the shell command, and writes the result back. No tunnel, no public endpoint, a few seconds round trip.\n\nProtocol events live in a dedicated calendar dated 2099, so they never pollute your real schedule.");
         put("g2_title", "权限",
                 "Permissions");
-        put("g2_body", "需要四样：\n\n· 日历读写——收请求、写结果，这是传输层本身\n· 通知——daemon 前台服务常驻通知\n· 悬浮窗——状态小球（可选）\n· 电池豁免——防止系统在 doze 时杀掉 daemon\n\n点下面按钮逐个授予，都可以跳过，之后在设置里补。",
-                "Four things:\n\n· Calendar read/write — receive requests, write results; this is the transport itself\n· Notifications — the daemon's foreground-service notice\n· Overlay — the status ball (optional)\n· Battery exemption — stops the system killing the daemon in doze\n\nGrant them below, or skip and do it later in Settings.");
+        put("g2_body", "需要四样：\n\n日历读写：收请求、写结果，这是传输层本身\n通知：daemon 前台服务常驻通知\n悬浮窗：状态小球（可选）\n电池豁免：防止系统在 doze 时杀掉 daemon\n\n点下面按钮逐个授予，都可以跳过，之后在设置里补。",
+                "Four things:\n\nCalendar read/write: receive requests, write results; this is the transport itself\nNotifications: the daemon's foreground-service notice\nOverlay: the status ball (optional)\nBattery exemption: stops the system killing the daemon in doze\n\nGrant them below, or skip and do it later in Settings.");
         put("g2_action", "授予日历和通知权限", "Grant calendar + notification");
         put("g2_action2", "申请电池豁免", "Request battery exemption");
         put("g3_title", "配对密钥",
@@ -119,8 +149,8 @@ final class Strings {
         put("g3_action", "生成并复制密钥", "Generate + copy secret");
         put("g4_title", "Shell 后端",
                 "Shell backend");
-        put("g4_body", "两条路：\n\n· Root——su 执行，uid 0，能力完整\n· Shizuku——以 shell 身份执行（Shizuku 若以 root 启动则也是 uid 0），没 root 的机器也能用\n\n之后随时可以在设置里切换。",
-                "Two options:\n\n· Root — runs via su, uid 0, full capability\n· Shizuku — runs as shell (uid 0 if Shizuku itself was started as root); works without root\n\nSwitch any time in Settings.");
+        put("g4_body", "两条路：\n\nRoot：su 执行，uid 0，能力完整\nShizuku：以 shell 身份执行（Shizuku 若以 root 启动则也是 uid 0），没 root 的机器也能用\n\n之后随时可以在设置里切换。",
+                "Two options:\n\nRoot: runs via su, uid 0, full capability\nShizuku: runs as shell (uid 0 if Shizuku itself was started as root); works without root\n\nSwitch any time in Settings.");
         put("g5_title", "启动 daemon",
                 "Start the daemon");
         put("g5_body", "启动后 daemon 常驻：observer 实时扫新请求，2 秒轮询兜底。状态页有杀开关，停了就不再执行任何请求。\n\nagent 发第一条 echo 请求，日志页能看到命令的输入和输出，就通了。",

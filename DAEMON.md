@@ -193,3 +193,50 @@ switch and visible foreground notification remain mandatory.
   inside it, language switch recreate, overlay translucency
   readability over busy backgrounds, icon masking (circle/squircle)
   on the launcher, command-card expand with very long output.
+
+## v2.3 (2026-12-16): frontend polish, motion, overlay refinement, Features page
+
+- Bug fix (device screenshot): guide backend segmented button stretched
+  to half the screen and squeezed the body text out. Cause: segment
+  children asked for MATCH_PARENT height inside a wrap-content
+  container; in the fixed-height guide column that resolved to the
+  full available height. Segmented is now `Md3.SegmentedView`:
+  height pinned at 40dp in onMeasure and LayoutParams, outlined
+  full-shape container, secondaryContainer thumb slides to the
+  selected segment, check on selection. Used for backend, language,
+  and log filter. Guide column capped at 560dp centered, fixed
+  vertical rhythm, only body text scrolls.
+- Typography pinned: `Typeface.create("sans-serif", ...)` /
+  `sans-serif-medium` / `monospace` everywhere via Md3 helpers;
+  never Typeface.DEFAULT (OEM font themes remapped it to a
+  serif-italic face on device).
+- Copy: middle-dot separators removed globally (zero left in
+  android sources). Labels use parentheses (`Root (uid 0)`),
+  commas, colons, or line breaks.
+- Motion (MD3 emphasized cubic-bezier(0.2,0,0,1), short 180ms,
+  medium 300ms): page crossfade + directional slide, nav indicator
+  pill slides between destinations, guide step slide by direction
+  with dot pop, segmented thumb slide, card stagger on page show,
+  button press scale dip + ripple state layer, snackbar slide,
+  command-card expand layout transition, status dot breathing
+  while executing, switch keeps its animation on the same easing.
+- Overlay refinement: ball disc 92% alpha + hairline outline,
+  panel 92% surfaceContainerHigh + outline stroke (contrast over
+  light and dark backgrounds), header row with mark + state,
+  sub line (backend, hb, last exec), structured recent-command
+  blocks (meta / `$` input in onSurface / muted output, ellipsized,
+  rebuilt only when the command set changes), expand/collapse
+  scale+fade pivoting from the snapped edge, ball press dip,
+  drag slop in dp, snap duration scales with distance, breathing
+  pulses ball and dot, panel action buttons 36dp with press dip.
+- Features page: fourth nav tab (Status / Features / Log /
+  Settings). Data-driven card list for xxx-over-calpipe extensions
+  (icon in tonal container, title, description, status chip
+  available/experimental/planned, real entry action where one
+  exists; no fake switches): Shell (available, base capability),
+  MCP over calpipe (experimental, copy launch command), HTTP over
+  calpipe (planned), file transfer (experimental), more extensions
+  (planned). Adding an extension is one Feature entry. i18n zh/en.
+- Not yet verified on device: guide step 4 layout after fix, font
+  pinning against the OEM theme, motion feel, overlay contrast and
+  drag feel, Features page rendering.

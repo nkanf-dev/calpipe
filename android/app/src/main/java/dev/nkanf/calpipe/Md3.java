@@ -14,7 +14,10 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -288,10 +291,21 @@ final class Md3 {
         t.setTypeface(typeface(type.weight));
     }
 
+    /**
+     * Pin the family explicitly. Never Typeface.DEFAULT: OEM font
+     * themes (some OEM skins) can remap the default to a serif/italic
+     * face, which is exactly what showed up on device in v2.2.
+     * Every TextView in the app goes through applyType/text below,
+     * or monoTypeface for command output.
+     */
     static Typeface typeface(int weight) {
         if (weight >= 500) return Typeface.create("sans-serif-medium",
                 Typeface.NORMAL);
         return Typeface.create("sans-serif", Typeface.NORMAL);
+    }
+
+    static Typeface monoTypeface() {
+        return Typeface.create("monospace", Typeface.NORMAL);
     }
 
     static TextView text(Context c, String s, Type type, int color) {
@@ -316,6 +330,24 @@ final class Md3 {
         b.setPadding(dp(c, 24), 0, dp(c, 24), 0);
         b.setStateListAnimator(null);
         b.setOnClickListener(cb);
+        // Press feedback: ripple state layer (background) + a small
+        // scale dip. Return false so click handling is untouched.
+        b.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    v.animate().scaleX(0.97f).scaleY(0.97f)
+                            .setDuration(DUR_SHORT)
+                            .setInterpolator(EMPHASIZED).start();
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(DUR_SHORT)
+                            .setInterpolator(EMPHASIZED).start();
+                    break;
+            }
+            return false;
+        });
         return b;
     }
 
@@ -439,7 +471,8 @@ final class Md3 {
     // ------------------------------------------------------------------
     // Icons: 24dp, 2dp stroke, round caps — drawn, no assets.
     // ------------------------------------------------------------------
-    enum Icon { ACTIVITY, LIST, SETTINGS, CHECK, CLOSE }
+    enum Icon { ACTIVITY, LIST, SETTINGS, CHECK, CLOSE,
+            GRID, PLUG, GLOBE, FILE, TERMINAL }
 
     static final class IconView extends View {
         private final Icon icon;
@@ -504,11 +537,230 @@ final class Md3 {
                     p.lineTo(19 * u, 6.5f * u);
                     canvas.drawPath(p, paint);
                     break;
+                case GRID:
+                    // four rounded squares: extensions / features
+                    for (int gx = 0; gx < 2; gx++)
+                        for (int gy = 0; gy < 2; gy++)
+                            canvas.drawRoundRect((4 + gx * 9) * u,
+                                    (4 + gy * 9) * u, (11 + gx * 9) * u,
+                                    (11 + gy * 9) * u, 2 * u, 2 * u, paint);
+                    break;
+                case TERMINAL:
+                    canvas.drawRoundRect(3 * u, 5 * u, 21 * u, 19 * u,
+                            2 * u, 2 * u, paint);
+                    p.moveTo(7 * u, 10 * u);
+                    p.lineTo(10.5f * u, 12.5f * u);
+                    p.lineTo(7 * u, 15 * u);
+                    canvas.drawPath(p, paint);
+                    canvas.drawLine(12.5f * u, 15.5f * u, 17 * u, 15.5f * u,
+                            paint);
+                    break;
+                case PLUG:
+                    canvas.drawLine(9 * u, 3 * u, 9 * u, 8 * u, paint);
+                    canvas.drawLine(15 * u, 3 * u, 15 * u, 8 * u, paint);
+                    p.moveTo(6 * u, 8 * u);
+                    p.lineTo(18 * u, 8 * u);
+                    p.lineTo(18 * u, 12 * u);
+                    p.quadTo(18 * u, 17 * u, 12 * u, 17 * u);
+                    p.quadTo(6 * u, 17 * u, 6 * u, 12 * u);
+                    p.close();
+                    canvas.drawPath(p, paint);
+                    canvas.drawLine(12 * u, 17 * u, 12 * u, 21 * u, paint);
+                    break;
+                case GLOBE:
+                    canvas.drawCircle(12 * u, 12 * u, 8.5f * u, paint);
+                    canvas.drawLine(3.5f * u, 12 * u, 20.5f * u, 12 * u,
+                            paint);
+                    canvas.drawOval(8 * u, 3.5f * u, 16 * u, 20.5f * u,
+                            paint);
+                    break;
+                case FILE:
+                    p.moveTo(6 * u, 3 * u);
+                    p.lineTo(14 * u, 3 * u);
+                    p.lineTo(18 * u, 7 * u);
+                    p.lineTo(18 * u, 21 * u);
+                    p.lineTo(6 * u, 21 * u);
+                    p.close();
+                    canvas.drawPath(p, paint);
+                    p.reset();
+                    p.moveTo(14 * u, 3 * u);
+                    p.lineTo(14 * u, 7 * u);
+                    p.lineTo(18 * u, 7 * u);
+                    canvas.drawPath(p, paint);
+                    canvas.drawLine(12 * u, 17 * u, 12 * u, 11 * u, paint);
+                    p.reset();
+                    p.moveTo(9.5f * u, 13.5f * u);
+                    p.lineTo(12 * u, 11 * u);
+                    p.lineTo(14.5f * u, 13.5f * u);
+                    canvas.drawPath(p, paint);
+                    break;
                 case CLOSE:
                     canvas.drawLine(6 * u, 6 * u, 18 * u, 18 * u, paint);
                     canvas.drawLine(18 * u, 6 * u, 6 * u, 18 * u, paint);
                     break;
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Motion (MD3): emphasized easing cubic-bezier(0.2, 0, 0, 1);
+    // short 150-200ms for small/local, medium 250-300ms for page-level.
+    // ------------------------------------------------------------------
+    static final Interpolator EMPHASIZED = new PathInterpolator(0.2f, 0f, 0f, 1f);
+    static final int DUR_SHORT = 180;
+    static final int DUR_MEDIUM = 300;
+
+    /** Fade + slide a view in from dxDp horizontally (sign = direction). */
+    static void enterSlide(View v, float dxDp) {
+        v.animate().cancel();
+        v.setAlpha(0f);
+        v.setTranslationX(dp(v.getContext(), dxDp));
+        v.animate().alpha(1f).translationX(0f)
+                .setDuration(DUR_MEDIUM).setInterpolator(EMPHASIZED).start();
+    }
+
+    /** Stagger fade+rise over a container's direct children. */
+    static void staggerIn(LinearLayout parent) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            child.animate().cancel();
+            child.setAlpha(0f);
+            child.setTranslationY(dp(parent.getContext(), 12));
+            child.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(i * 40L)
+                    .setDuration(DUR_MEDIUM).setInterpolator(EMPHASIZED)
+                    .start();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // MD3 segmented button (single-select): height fixed 40dp, outlined
+    // full-shape container, secondaryContainer thumb that slides to the
+    // selected segment, check icon on the selected segment.
+    //
+    // Height is pinned in onMeasure AND in the LayoutParams we hand
+    // out: v2.2 let segment children ask for MATCH_PARENT height
+    // inside a wrap-content container, which in a fixed-height parent
+    // (the guide column) resolved to the full available height and
+    // ate half the screen.
+    // ------------------------------------------------------------------
+    static final class SegmentedView extends FrameLayout {
+        interface Listener { void onSelect(int index); }
+
+        private final View thumb;
+        private final LinearLayout row;
+        private final IconView[] checks;
+        private final TextView[] labels;
+        private final LinearLayout[] segments;
+        private int selected;
+        private Listener listener;
+
+        SegmentedView(Context c, String[] texts, int initial) {
+            super(c);
+            Scheme s = scheme(c);
+            selected = initial;
+            setBackground(shapeStroke(c, Color.TRANSPARENT, s.outline, 20));
+            setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 40)));
+
+            thumb = new View(c);
+            thumb.setBackground(shape(c, s.secondaryContainer, 20));
+            addView(thumb, new FrameLayout.LayoutParams(0,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+
+            row = new LinearLayout(c);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            checks = new IconView[texts.length];
+            labels = new TextView[texts.length];
+            segments = new LinearLayout[texts.length];
+            for (int i = 0; i < texts.length; i++) {
+                final int idx = i;
+                if (i > 0) {
+                    View div = new View(c);
+                    div.setBackgroundColor(s.outline);
+                    row.addView(div, new LinearLayout.LayoutParams(
+                            Math.max(1, dp(c, 1)),
+                            LinearLayout.LayoutParams.MATCH_PARENT));
+                }
+                LinearLayout seg = new LinearLayout(c);
+                seg.setOrientation(LinearLayout.HORIZONTAL);
+                seg.setGravity(Gravity.CENTER);
+                seg.setPadding(dp(c, 8), 0, dp(c, 8), 0);
+                seg.setBackground(ripple(c, Color.TRANSPARENT,
+                        withAlpha(s.onSurface, 0.12f), 20));
+                seg.setOnClickListener(v -> {
+                    if (selected != idx) {
+                        setSelected(idx, true);
+                        if (listener != null) listener.onSelect(idx);
+                    }
+                });
+                checks[i] = new IconView(c, Icon.CHECK,
+                        s.onSecondaryContainer);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        dp(c, 18), dp(c, 18));
+                clp.setMarginEnd(dp(c, 6));
+                seg.addView(checks[i], clp);
+                labels[i] = text(c, texts[i], Type.LABEL_LARGE, s.onSurface);
+                labels[i].setSingleLine(true);
+                seg.addView(labels[i]);
+                segments[i] = seg;
+                row.addView(seg, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+            }
+            addView(row, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            paint();
+            // Position the thumb once laid out (no animation first time).
+            row.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                    moveThumb(false));
+        }
+
+        void setListener(Listener l) { listener = l; }
+        int selected() { return selected; }
+
+        void setSelected(int idx, boolean animate) {
+            selected = idx;
+            paint();
+            moveThumb(animate);
+        }
+
+        private void paint() {
+            Scheme s = scheme(getContext());
+            for (int i = 0; i < segments.length; i++) {
+                boolean sel = i == selected;
+                checks[i].setVisibility(sel ? View.VISIBLE : View.GONE);
+                labels[i].setTextColor(sel
+                        ? s.onSecondaryContainer : s.onSurface);
+            }
+        }
+
+        private void moveThumb(boolean animate) {
+            if (segments.length == 0) return;
+            View seg = segments[selected];
+            if (seg.getWidth() == 0) return; // layout listener will retry
+            float targetX = seg.getLeft() + row.getLeft();
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) thumb.getLayoutParams();
+            if (lp.width != seg.getWidth()) {
+                lp.width = seg.getWidth();
+                thumb.setLayoutParams(lp);
+            }
+            thumb.animate().cancel();
+            if (animate) {
+                thumb.animate().translationX(targetX)
+                        .setDuration(DUR_MEDIUM)
+                        .setInterpolator(EMPHASIZED).start();
+            } else {
+                thumb.setTranslationX(targetX);
+            }
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            // 40dp, always. Never let a parent stretch this control.
+            int height = dp(getContext(), 40);
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(height,
+                    MeasureSpec.EXACTLY));
         }
     }
 
@@ -544,9 +796,8 @@ final class Md3 {
                 final float from = anim, to = value ? 1f : 0f;
                 android.animation.ValueAnimator va =
                         android.animation.ValueAnimator.ofFloat(from, to);
-                va.setDuration(200);
-                va.setInterpolator(new android.view.animation
-                        .DecelerateInterpolator());
+                va.setDuration(DUR_SHORT);
+                va.setInterpolator(EMPHASIZED);
                 va.addUpdateListener(a -> {
                     anim = (float) a.getAnimatedValue();
                     invalidate();

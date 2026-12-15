@@ -37,7 +37,7 @@ import java.util.regex.Matcher;
  * into the req's calendar, hb/cap reserved slots in the calpipe calendar.
  */
 public class DaemonService extends Service {
-    public static final String VERSION = "2.2";
+    public static final String VERSION = "2.3";
     public static final String ACTION_SCAN_NOW = "dev.nkanf.calpipe.SCAN_NOW";
     static final long ALL_DAY_2099_UTC = 4070908800000L;
     static final long POLL_MS = 2_000;

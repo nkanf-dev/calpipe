@@ -17,7 +17,6 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -38,7 +37,9 @@ public class OverlayService extends Service implements LogBus.Listener {
     private View ballDot;
     private LinearLayout panel;
     private TextView panelHeader;
-    private TextView panelBody;
+    private TextView panelSub;
+    private LinearLayout panelCmds;
+    private String lastPanelSignature = "";
     private boolean expanded = false;
     private WindowManager.LayoutParams params;
     private ValueAnimator breathe;
@@ -83,7 +84,9 @@ public class OverlayService extends Service implements LogBus.Listener {
         Md3.Scheme scheme = Md3.scheme(this);
         GradientDrawable disc = new GradientDrawable();
         disc.setShape(GradientDrawable.OVAL);
-        disc.setColor(Md3.withAlpha(scheme.primaryContainer, 0.85f));
+        disc.setColor(Md3.withAlpha(scheme.primaryContainer, 0.92f));
+        disc.setStroke(Math.max(1, Md3.dp(this, 1)),
+                Md3.withAlpha(scheme.outline, 0.55f));
         ballWrap.setBackground(disc);
         ballWrap.setElevation(Md3.dp(this, 3));
         Logo.LogoView glyph = new Logo.LogoView(this,
@@ -103,29 +106,63 @@ public class OverlayService extends Service implements LogBus.Listener {
         ball = ballWrap;
         root.addView(ball, new FrameLayout.LayoutParams(ballSize, ballSize));
 
-        // Panel (hidden until tap).
+        // Panel (hidden until tap). Translucent but readable:
+        // 92% surfaceContainerHigh + hairline outline, so text keeps
+        // contrast over both light and dark backgrounds underneath.
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Md3.shape(this,
-                Md3.withAlpha(scheme.surfaceContainerHigh, 0.88f),
-                Md3.SHAPE_L));
-        panel.setElevation(Md3.dp(this, 3));
+        GradientDrawable panelBg = Md3.shape(this,
+                Md3.withAlpha(scheme.surfaceContainerHigh, 0.92f),
+                Md3.SHAPE_L);
+        panelBg.setStroke(Math.max(1, Md3.dp(this, 1)),
+                Md3.withAlpha(scheme.outlineVariant, 0.8f));
+        panel.setBackground(panelBg);
+        panel.setElevation(Md3.dp(this, 4));
         int pp = Md3.dp(this, 14);
-        panel.setPadding(pp, pp, pp, pp);
+        panel.setPadding(pp, Md3.dp(this, 12), pp, Md3.dp(this, 10));
+
+        // Header row: mark + title/state, generous drag target.
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(0, Md3.dp(this, 2), 0, Md3.dp(this, 2));
+        Logo.LogoView mark = new Logo.LogoView(this, Color.TRANSPARENT,
+                scheme.primary, scheme.onSurface);
+        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(
+                Md3.dp(this, 28), Md3.dp(this, 28));
+        markLp.setMarginEnd(Md3.dp(this, 8));
+        headerRow.addView(mark, markLp);
         panelHeader = new TextView(this);
         Md3.applyType(panelHeader, Md3.Type.TITLE_MEDIUM);
         panelHeader.setTextColor(scheme.onSurface);
-        panel.addView(panelHeader);
-        panelBody = new TextView(this);
-        panelBody.setTextColor(scheme.onSurfaceVariant);
-        panelBody.setTextSize(11);
-        panelBody.setLineSpacing(0, 1.35f);
-        panelBody.setTypeface(android.graphics.Typeface.MONOSPACE);
-        panelBody.setMaxLines(14);
-        panelBody.setPadding(0, Md3.dp(this, 8), 0, Md3.dp(this, 10));
-        panel.addView(panelBody);
+        headerRow.addView(panelHeader);
+        panel.addView(headerRow);
+        panelHeader.setTag(headerRow); // drag target resolved in attachTouch
+
+        panelSub = new TextView(this);
+        Md3.applyType(panelSub, Md3.Type.BODY_SMALL);
+        panelSub.setTextColor(scheme.onSurfaceVariant);
+        panelSub.setPadding(0, Md3.dp(this, 2), 0, 0);
+        panel.addView(panelSub);
+
+        View hairline = new View(this);
+        hairline.setBackgroundColor(
+                Md3.withAlpha(scheme.outlineVariant, 0.9f));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Math.max(1, Md3.dp(this, 1)));
+        hlp.setMargins(0, Md3.dp(this, 10), 0, Md3.dp(this, 10));
+        panel.addView(hairline, hlp);
+
+        // Recent commands: structured blocks, input in onSurface,
+        // output muted, meta line small. Rebuilt only on change.
+        panelCmds = new LinearLayout(this);
+        panelCmds.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(panelCmds);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, Md3.dp(this, 8), 0, 0);
         TextView open = panelButton(Strings.t("open_app"), v -> {
             Intent i = new Intent(this, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -142,7 +179,7 @@ public class OverlayService extends Service implements LogBus.Listener {
         panel.addView(actions);
         panel.setVisibility(View.GONE);
         root.addView(panel, new FrameLayout.LayoutParams(
-                Md3.dp(this, 272), FrameLayout.LayoutParams.WRAP_CONTENT));
+                Md3.dp(this, 280), FrameLayout.LayoutParams.WRAP_CONTENT));
 
         params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -176,14 +213,42 @@ public class OverlayService extends Service implements LogBus.Listener {
         t.setBackground(Md3.ripple(this, Color.TRANSPARENT,
                 Md3.withAlpha(scheme.primary, 0.12f), 20));
         t.setPadding(0, Md3.dp(this, 7), 0, Md3.dp(this, 7));
+        t.setMinHeight(Md3.dp(this, 36));
+        t.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+                v.animate().scaleX(0.95f).scaleY(0.95f)
+                        .setDuration(Md3.DUR_SHORT)
+                        .setInterpolator(Md3.EMPHASIZED).start();
+            else if (e.getActionMasked() == MotionEvent.ACTION_UP
+                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                v.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(Md3.DUR_SHORT)
+                        .setInterpolator(Md3.EMPHASIZED).start();
+            return false;
+        });
         t.setOnClickListener(cb);
         return t;
     }
 
     private void setExpanded(boolean e) {
         expanded = e;
-        panel.setVisibility(e ? View.VISIBLE : View.GONE);
-        ball.setVisibility(e ? View.GONE : View.VISIBLE);
+        View showing = e ? panel : ball;
+        View hiding = e ? ball : panel;
+        hiding.setVisibility(View.GONE);
+        showing.setVisibility(View.VISIBLE);
+        // Scale + fade, pivoting from the screen edge the ball
+        // is snapped to, so it grows out of the ball's corner.
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        boolean leftSide = params.x + root.getWidth() / 2 < screenW / 2;
+        showing.setPivotX(leftSide ? 0f : Md3.dp(this, e ? 280 : 44));
+        showing.setPivotY(0f);
+        showing.animate().cancel();
+        showing.setAlpha(0f);
+        showing.setScaleX(0.85f);
+        showing.setScaleY(0.85f);
+        showing.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(Md3.DUR_MEDIUM)
+                .setInterpolator(Md3.EMPHASIZED).start();
         refresh();
     }
 
@@ -198,11 +263,17 @@ public class OverlayService extends Service implements LogBus.Listener {
                     start[2] = (int) e.getRawX(); start[3] = (int) e.getRawY();
                     downAt[0] = System.currentTimeMillis();
                     moved[0] = false;
+                    if (!expanded)
+                        ball.animate().scaleX(0.92f).scaleY(0.92f)
+                                .setDuration(Md3.DUR_SHORT)
+                                .setInterpolator(Md3.EMPHASIZED).start();
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     int dx = (int) e.getRawX() - start[2];
                     int dy = (int) e.getRawY() - start[3];
-                    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved[0] = true;
+                    int slop = Md3.dp(OverlayService.this, 6);
+                    if (Math.abs(dx) > slop || Math.abs(dy) > slop)
+                        moved[0] = true;
                     if (moved[0]) {
                         params.x = start[0] + dx;
                         params.y = start[1] + dy;
@@ -210,6 +281,11 @@ public class OverlayService extends Service implements LogBus.Listener {
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (!expanded && breathe == null)
+                        ball.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(Md3.DUR_SHORT)
+                                .setInterpolator(Md3.EMPHASIZED).start();
                     long held = System.currentTimeMillis() - downAt[0];
                     if (!moved[0] && held > 600 && !expanded) {
                         new Store(this).setOverlayEnabled(false);
@@ -225,7 +301,8 @@ public class OverlayService extends Service implements LogBus.Listener {
             return false;
         };
         ball.setOnTouchListener(drag);
-        panelHeader.setOnTouchListener(drag);
+        // Whole header row drags the panel, not just the title text.
+        ((View) panelHeader.getTag()).setOnTouchListener(drag);
     }
 
     private void snapToEdge() {
@@ -235,8 +312,9 @@ public class OverlayService extends Service implements LogBus.Listener {
                 ? Md3.dp(this, 8)
                 : screenW - w - Md3.dp(this, 8);
         ValueAnimator anim = ValueAnimator.ofInt(params.x, targetX);
-        anim.setDuration(220);
-        anim.setInterpolator(new DecelerateInterpolator());
+        int dist = Math.abs(targetX - params.x);
+        anim.setDuration(Math.max(180, Math.min(320, 140 + dist / 4)));
+        anim.setInterpolator(Md3.EMPHASIZED);
         anim.addUpdateListener(a -> {
             params.x = (int) a.getAnimatedValue();
             try { wm.updateViewLayout(root, params); } catch (Exception ignored) {}
@@ -266,44 +344,102 @@ public class OverlayService extends Service implements LogBus.Listener {
                 float s = (float) a.getAnimatedValue();
                 ball.setScaleX(s);
                 ball.setScaleY(s);
+                if (ballDot != null) {
+                    float d = 1f + (s - 1f) * 2.2f;
+                    ballDot.setScaleX(d);
+                    ballDot.setScaleY(d);
+                }
             });
             breathe.start();
         } else if (!executing && breathe != null) {
             breathe.cancel();
             breathe = null;
             if (ball != null) { ball.setScaleX(1f); ball.setScaleY(1f); }
+            if (ballDot != null) { ballDot.setScaleX(1f); ballDot.setScaleY(1f); }
         }
 
         if (!expanded || panelHeader == null) return;
         long now = System.currentTimeMillis();
         long hbAge = LogBus.lastHbMs == 0 ? -1 : (now - LogBus.lastHbMs) / 1000;
-        panelHeader.setText("calpipe · "
-                + (running ? (executing ? "executing" : "running") : "stopped")
-                + " · " + LogBus.backendInfo);
-        StringBuilder sb = new StringBuilder();
-        sb.append("hb ").append(hbAge < 0 ? "—" : hbAge + "s ago")
-          .append(" · ").append(DaemonService.lastExecInfo);
+        panelHeader.setText("calpipe "
+                + (running ? (executing ? "executing" : "running") : "stopped"));
+        panelSub.setText(LogBus.backendInfo
+                + ", hb " + (hbAge < 0 ? "—" : hbAge + "s ago")
+                + ", " + DaemonService.lastExecInfo);
+
         java.util.List<LogBus.CmdEntry> cmds = LogBus.cmdSnapshot();
+        StringBuilder sig = new StringBuilder();
+        int from = Math.max(0, cmds.size() - 3);
+        for (int i = cmds.size() - 1; i >= from; i--)
+            sig.append(cmds.get(i).id).append(';');
+        if (cmds.isEmpty()) sig.append(LogBus.snapshot().size());
+        if (sig.toString().equals(lastPanelSignature)) return;
+        lastPanelSignature = sig.toString();
+
+        panelCmds.removeAllViews();
         if (!cmds.isEmpty()) {
-            sb.append("\n— ").append(Strings.t("recent_commands"));
-            int from = Math.max(0, cmds.size() - 3);
-            for (int i = cmds.size() - 1; i >= from; i--) {
-                LogBus.CmdEntry e = cmds.get(i);
-                sb.append("\n").append(e.time())
-                  .append(" exit=").append(e.exit)
-                  .append(' ').append(e.durationMs).append("ms")
-                  .append("\n$ ").append(oneLine(e.cmd, 64));
-                String out = !e.stdout.isEmpty() ? e.stdout : e.stderr;
-                if (!out.isEmpty())
-                    sb.append("\n").append(oneLine(out.strip(), 96));
-            }
+            TextView label = new TextView(this);
+            Md3.applyType(label, Md3.Type.LABEL_MEDIUM);
+            label.setTextColor(scheme.onSurfaceVariant);
+            label.setText(Strings.t("recent_commands"));
+            panelCmds.addView(label);
+            for (int i = cmds.size() - 1; i >= from; i--)
+                panelCmds.addView(cmdBlock(cmds.get(i), scheme,
+                        i == cmds.size() - 1));
         } else {
             List<String> lines = LogBus.snapshot();
-            int from = Math.max(0, lines.size() - 6);
-            for (int i = from; i < lines.size(); i++)
-                sb.append('\n').append(lines.get(i));
+            TextView tv = new TextView(this);
+            tv.setTextColor(scheme.onSurfaceVariant);
+            tv.setTextSize(11);
+            tv.setLineSpacing(0, 1.35f);
+            tv.setTypeface(Md3.monoTypeface());
+            tv.setMaxLines(6);
+            int f = Math.max(0, lines.size() - 6);
+            tv.setText(String.join("\n", lines.subList(f, lines.size())));
+            panelCmds.addView(tv);
         }
-        panelBody.setText(sb.toString().trim());
+    }
+
+    /** One command in the panel: meta line, $ input (full contrast),
+     *  first output line muted. Long text ellipsizes, never wraps
+     *  the panel taller. */
+    private View cmdBlock(LogBus.CmdEntry e, Md3.Scheme scheme,
+                          boolean first) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(0, Md3.dp(this, first ? 8 : 10), 0, 0);
+
+        TextView meta = new TextView(this);
+        Md3.applyType(meta, Md3.Type.LABEL_SMALL);
+        meta.setTextColor(e.exit == 0 && "ok".equals(e.status)
+                ? scheme.onSurfaceVariant : scheme.error);
+        meta.setText(e.time() + "  exit " + e.exit + "  "
+                + e.durationMs + "ms");
+        block.addView(meta);
+
+        TextView cmd = new TextView(this);
+        cmd.setText("$ " + oneLine(e.cmd, 80));
+        cmd.setTextColor(scheme.onSurface);
+        cmd.setTextSize(11.5f);
+        cmd.setTypeface(Md3.monoTypeface());
+        cmd.setMaxLines(2);
+        cmd.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cmd.setPadding(0, Md3.dp(this, 2), 0, 0);
+        block.addView(cmd);
+
+        String out = !e.stdout.isEmpty() ? e.stdout : e.stderr;
+        if (!out.isEmpty()) {
+            TextView outView = new TextView(this);
+            outView.setText(oneLine(out.strip(), 110));
+            outView.setTextColor(scheme.onSurfaceVariant);
+            outView.setTextSize(11);
+            outView.setTypeface(Md3.monoTypeface());
+            outView.setMaxLines(2);
+            outView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            outView.setPadding(0, Md3.dp(this, 2), 0, 0);
+            block.addView(outView);
+        }
+        return block;
     }
 
     private static String oneLine(String s, int max) {

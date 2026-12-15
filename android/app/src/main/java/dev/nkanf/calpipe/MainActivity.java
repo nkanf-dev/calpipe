@@ -38,11 +38,13 @@ public class MainActivity extends Activity implements LogBus.Listener {
     private Md3.Scheme s;
     private FrameLayout pages;
     private FrameLayout snackbarHost;
-    private View[] pageViews = new View[3];
-    private LinearLayout[] navItems = new LinearLayout[3];
-    private View[] navIndicators = new View[3];
-    private Md3.IconView[] navIcons = new Md3.IconView[3];
-    private TextView[] navLabels = new TextView[3];
+    // Pages: 0 status, 1 features, 2 log, 3 settings.
+    private static final int PAGE_LOG = 2;
+    private View[] pageViews = new View[4];
+    private LinearLayout[] navItems = new LinearLayout[4];
+    private View navIndicator;
+    private Md3.IconView[] navIcons = new Md3.IconView[4];
+    private TextView[] navLabels = new TextView[4];
     private int currentPage = 0;
 
     // status page
@@ -53,17 +55,16 @@ public class MainActivity extends Activity implements LogBus.Listener {
     private LinearLayout logContainer;
     private ScrollView logScroll;
     private int logFilter = 0; // 0 all, 1 commands, 2 system
-    private TextView[] filterLabels = new TextView[3];
     // guide
     private FrameLayout guideHost;
     private int guideStep = 0;
     // settings page
     private EditText secretInput;
-    private TextView segRoot, segShizuku, shizukuStatus;
-    private Md3.IconView segRootCheck, segShizukuCheck;
+    private Md3.SegmentedView backendSeg, guideBackendSeg, langSeg;
+    private TextView shizukuStatus;
     private Md3.SwitchView overlaySwitch;
     private TextView overlaySub, batterySub, permSub, guideSub;
-    private LinearLayout langSeg;
+    private android.animation.ValueAnimator dotPulse;
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
@@ -91,7 +92,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
         LogBus.addListener(this);
         rebuildLog();
         LogBus.log("calpipe v" + DaemonService.VERSION + " panel");
-        showPage(0);
+        showPage(0, false);
         if (!store.guideDone()) {
             showGuide(0);
         } else if (!hasCalPerm() || !hasWritePerm()) {
@@ -123,8 +124,9 @@ public class MainActivity extends Activity implements LogBus.Listener {
 
         pages = new FrameLayout(this);
         pageViews[0] = buildStatusPage();
-        pageViews[1] = buildLogPage();
-        pageViews[2] = buildSettingsPage();
+        pageViews[1] = buildFeaturesPage();
+        pageViews[2] = buildLogPage();
+        pageViews[3] = buildSettingsPage();
         for (View p : pageViews) pages.addView(p);
         col.addView(pages, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -171,32 +173,43 @@ public class MainActivity extends Activity implements LogBus.Listener {
         return bar;
     }
 
-    /** MD3 navigation bar: 80dp, surfaceContainer, 64x32 indicator. */
+    /** MD3 navigation bar: 80dp, surfaceContainer, one 64x32
+     *  indicator pill that slides between destinations. */
     private View buildNavBar() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
+        FrameLayout bar = new FrameLayout(this);
         bar.setBackgroundColor(s.surfaceContainer);
-        bar.setPadding(0, Md3.dp(this, 12), 0, Md3.dp(this, 16));
         bar.setMinimumHeight(Md3.dp(this, 80));
-        String[] names = {Strings.t("nav_status"), Strings.t("nav_log"),
+
+        navIndicator = new View(this);
+        navIndicator.setBackground(Md3.shape(this, s.secondaryContainer, 16));
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
+                Md3.dp(this, 64), Md3.dp(this, 32));
+        ilp.gravity = Gravity.TOP | Gravity.START;
+        ilp.setMargins(0, Md3.dp(this, 12), 0, 0);
+        bar.addView(navIndicator, ilp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, Md3.dp(this, 12), 0, Md3.dp(this, 16));
+        String[] names = {Strings.t("nav_status"),
+                Strings.t("nav_features"), Strings.t("nav_log"),
                 Strings.t("nav_settings")};
-        Md3.Icon[] icons = {Md3.Icon.ACTIVITY, Md3.Icon.LIST,
-                Md3.Icon.SETTINGS};
-        for (int i = 0; i < 3; i++) {
+        Md3.Icon[] icons = {Md3.Icon.ACTIVITY, Md3.Icon.GRID,
+                Md3.Icon.LIST, Md3.Icon.SETTINGS};
+        for (int i = 0; i < names.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setOnClickListener(v -> showPage(idx));
+            item.setOnClickListener(v -> showPage(idx, true));
 
-            FrameLayout indicator = new FrameLayout(this);
-            navIndicators[i] = indicator;
+            FrameLayout iconBox = new FrameLayout(this);
             navIcons[i] = new Md3.IconView(this, icons[i], s.onSurfaceVariant);
-            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams xlp = new FrameLayout.LayoutParams(
                     Md3.dp(this, 24), Md3.dp(this, 24));
-            ilp.gravity = Gravity.CENTER;
-            indicator.addView(navIcons[i], ilp);
-            item.addView(indicator, new LinearLayout.LayoutParams(
+            xlp.gravity = Gravity.CENTER;
+            iconBox.addView(navIcons[i], xlp);
+            item.addView(iconBox, new LinearLayout.LayoutParams(
                     Md3.dp(this, 64), Md3.dp(this, 32)));
 
             navLabels[i] = Md3.text(this, names[i],
@@ -209,24 +222,68 @@ public class MainActivity extends Activity implements LogBus.Listener {
             item.addView(navLabels[i], llp);
 
             navItems[i] = item;
-            bar.addView(item, new LinearLayout.LayoutParams(0,
+            row.addView(item, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
+        bar.addView(row, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
+        bar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                moveNavIndicator(false));
         return bar;
     }
 
-    private void showPage(int idx) {
+    private void moveNavIndicator(boolean animate) {
+        if (navIndicator == null || navItems[currentPage] == null) return;
+        View item = navItems[currentPage];
+        if (item.getWidth() == 0) return; // layout listener retries
+        float target = item.getLeft()
+                + (item.getWidth() - navIndicator.getWidth()) / 2f;
+        navIndicator.animate().cancel();
+        if (animate) {
+            navIndicator.animate().translationX(target)
+                    .setDuration(Md3.DUR_MEDIUM)
+                    .setInterpolator(Md3.EMPHASIZED).start();
+        } else {
+            navIndicator.setTranslationX(target);
+        }
+    }
+
+    private void showPage(int idx, boolean animate) {
+        int from = currentPage;
         currentPage = idx;
-        for (int i = 0; i < 3; i++) {
-            pageViews[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < pageViews.length; i++) {
             boolean sel = i == idx;
-            navIndicators[i].setBackground(sel
-                    ? Md3.shape(this, s.secondaryContainer, 16) : null);
             navIcons[i].setColor(sel
                     ? s.onSecondaryContainer : s.onSurfaceVariant);
             navLabels[i].setTextColor(sel ? s.onSurface : s.onSurfaceVariant);
+            if (!sel && i != from) pageViews[i].setVisibility(View.GONE);
         }
-        if (idx == 1) logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        moveNavIndicator(animate);
+        View incoming = pageViews[idx];
+        incoming.setVisibility(View.VISIBLE);
+        if (animate && from != idx) {
+            // Crossfade + slide in the direction of travel.
+            View outgoing = pageViews[from];
+            outgoing.animate().cancel();
+            outgoing.animate().alpha(0f)
+                    .setDuration(Md3.DUR_SHORT)
+                    .setInterpolator(Md3.EMPHASIZED)
+                    .withEndAction(() -> {
+                        outgoing.setVisibility(View.GONE);
+                        outgoing.setAlpha(1f);
+                    }).start();
+            Md3.enterSlide(incoming, idx > from ? 32 : -32);
+        } else {
+            incoming.setAlpha(1f);
+            incoming.setTranslationX(0f);
+        }
+        if (animate && incoming instanceof ScrollView) {
+            View content = ((ScrollView) incoming).getChildAt(0);
+            if (content instanceof LinearLayout)
+                Md3.staggerIn((LinearLayout) content);
+        }
+        if (idx == PAGE_LOG) logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
         refreshStatus();
     }
 
@@ -299,6 +356,134 @@ public class MainActivity extends Activity implements LogBus.Listener {
         return v;
     }
 
+    // --- features page ------------------------------------------------------
+    /**
+     * xxx over calpipe extensions. Data-driven card list: adding an
+     * extension is one Feature entry (icon, strings, status, optional
+     * action). Status: 0 available, 1 experimental, 2 planned.
+     * No fake switches: entries without a real daemon-side toggle
+     * show a status chip and, where useful, an entry action.
+     */
+    private static final class Feature {
+        final Md3.Icon icon;
+        final String titleKey, descKey;
+        final int status;
+        Feature(Md3.Icon icon, String titleKey, String descKey, int status) {
+            this.icon = icon; this.titleKey = titleKey;
+            this.descKey = descKey; this.status = status;
+        }
+    }
+
+    private View buildFeaturesPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView intro = Md3.text(this, Strings.t("features_intro"),
+                Md3.Type.BODY_MEDIUM, s.onSurfaceVariant);
+        intro.setPadding(Md3.dp(this, 4), 0, Md3.dp(this, 4),
+                Md3.dp(this, 16));
+        col.addView(intro);
+
+        Feature[] features = {
+                new Feature(Md3.Icon.TERMINAL, "feat_shell_title",
+                        "feat_shell_desc", 0),
+                new Feature(Md3.Icon.PLUG, "feat_mcp_title",
+                        "feat_mcp_desc", 1),
+                new Feature(Md3.Icon.GLOBE, "feat_http_title",
+                        "feat_http_desc", 2),
+                new Feature(Md3.Icon.FILE, "feat_file_title",
+                        "feat_file_desc", 1),
+                new Feature(Md3.Icon.GRID, "feat_more_title",
+                        "feat_more_desc", 2),
+        };
+        for (Feature f : features) col.addView(featureCard(f));
+        return pageScroll(col);
+    }
+
+    private View featureCard(Feature f) {
+        LinearLayout card = Md3.filledCard(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.setMargins(0, 0, 0, Md3.dp(this, 12));
+        card.setLayoutParams(clp);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        // Icon in a tonal container, MD3 list-leading style.
+        FrameLayout iconBox = new FrameLayout(this);
+        iconBox.setBackground(Md3.shape(this, s.secondaryContainer,
+                Md3.SHAPE_S));
+        Md3.IconView icon = new Md3.IconView(this, f.icon,
+                s.onSecondaryContainer);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
+                Md3.dp(this, 24), Md3.dp(this, 24));
+        ilp.gravity = Gravity.CENTER;
+        iconBox.addView(icon, ilp);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                Md3.dp(this, 40), Md3.dp(this, 40));
+        blp.setMarginEnd(Md3.dp(this, 12));
+        head.addView(iconBox, blp);
+        TextView title = Md3.text(this, Strings.t(f.titleKey),
+                Md3.Type.TITLE_MEDIUM, s.onSurface);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(statusChip(f.status));
+        card.addView(head);
+
+        TextView desc = Md3.text(this, Strings.t(f.descKey),
+                Md3.Type.BODY_MEDIUM, s.onSurfaceVariant);
+        desc.setPadding(0, Md3.dp(this, 12), 0, 0);
+        card.addView(desc);
+
+        // Entry actions only where they do something real today.
+        View action = null;
+        if ("feat_shell_title".equals(f.titleKey)) {
+            action = Md3.textButton(this, Strings.t("feat_shell_action"),
+                    v -> showPage(3, true));
+        } else if ("feat_mcp_title".equals(f.titleKey)) {
+            action = Md3.textButton(this, Strings.t("feat_mcp_action"),
+                    v -> {
+                        copyText("python3 -m calpipe mcp");
+                        snackbar(Strings.t("feat_mcp_copied"));
+                    });
+        }
+        if (action != null) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.END);
+            row.setPadding(0, Md3.dp(this, 8), 0, 0);
+            row.addView(action);
+            card.addView(row);
+        }
+        return card;
+    }
+
+    /** Status chip: available (primaryContainer), experimental
+     *  (tertiaryContainer), planned (outlined, muted). */
+    private View statusChip(int status) {
+        String[] keys = {"feat_available", "feat_experimental",
+                "feat_planned"};
+        TextView chip = Md3.text(this, Strings.t(keys[status]),
+                Md3.Type.LABEL_MEDIUM, s.onSurfaceVariant);
+        chip.setPadding(Md3.dp(this, 10), Md3.dp(this, 5),
+                Md3.dp(this, 10), Md3.dp(this, 5));
+        switch (status) {
+            case 0:
+                chip.setTextColor(s.onPrimaryContainer);
+                chip.setBackground(Md3.shape(this, s.primaryContainer, 12));
+                break;
+            case 1:
+                chip.setTextColor(s.onTertiaryContainer);
+                chip.setBackground(Md3.shape(this, s.tertiaryContainer, 12));
+                break;
+            default:
+                chip.setBackground(Md3.shapeStroke(this, Color.TRANSPARENT,
+                        s.outlineVariant, 12));
+                break;
+        }
+        return chip;
+    }
+
     private View buildLogPage() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -326,51 +511,14 @@ public class MainActivity extends Activity implements LogBus.Listener {
     /** Filter: all / commands / system. Command entries are the point
      *  of this page; system lines are secondary. */
     private View buildLogFilter() {
-        LinearLayout seg = new LinearLayout(this);
-        seg.setOrientation(LinearLayout.HORIZONTAL);
-        seg.setBackground(Md3.shapeStroke(this, Color.TRANSPARENT,
-                s.outline, 20));
-        seg.setMinimumHeight(Md3.dp(this, 40));
-        String[] keys = {"filter_all", "filter_commands", "filter_system"};
-        for (int i = 0; i < 3; i++) {
-            final int idx = i;
-            if (i > 0) {
-                View div = new View(this);
-                div.setBackgroundColor(s.outline);
-                seg.addView(div, new LinearLayout.LayoutParams(
-                        Math.max(1, Md3.dp(this, 1)),
-                        LinearLayout.LayoutParams.MATCH_PARENT));
-            }
-            filterLabels[i] = segmentLabel(Strings.t(keys[i]));
-            Md3.IconView check = new Md3.IconView(this, Md3.Icon.CHECK,
-                    s.onSecondaryContainer);
-            LinearLayout item = segment(check, filterLabels[i], v -> {
-                logFilter = idx;
-                paintLogFilter(seg);
-                rebuildLog();
-            });
-            item.setTag(new View[]{check, filterLabels[i]});
-            seg.addView(item, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        }
-        seg.post(() -> paintLogFilter(seg));
+        Md3.SegmentedView seg = new Md3.SegmentedView(this, new String[]{
+                Strings.t("filter_all"), Strings.t("filter_commands"),
+                Strings.t("filter_system")}, logFilter);
+        seg.setListener(idx -> {
+            logFilter = idx;
+            rebuildLog();
+        });
         return seg;
-    }
-
-    private void paintLogFilter(LinearLayout seg) {
-        int child = 0;
-        for (int i = 0; i < seg.getChildCount(); i++) {
-            View v = seg.getChildAt(i);
-            if (!(v instanceof LinearLayout)) continue;
-            paintSegment(v, child == logFilter, child == 0);
-            // middle segment: square corners both sides
-            if (child == 1 && child == logFilter) {
-                GradientDrawable g = new GradientDrawable();
-                g.setColor(s.secondaryContainer);
-                v.setBackground(g);
-            }
-            child++;
-        }
     }
 
     private String fullLogText() {
@@ -404,7 +552,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
             tv.setTextSize(12);
             tv.setLineSpacing(0, 1.45f);
             tv.setTextColor(s.onSurface);
-            tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+            tv.setTypeface(Md3.monoTypeface());
             tv.setTextIsSelectable(true);
             tv.setText(String.join("\n", lines));
             card.addView(tv);
@@ -414,6 +562,12 @@ public class MainActivity extends Activity implements LogBus.Listener {
 
     private View cmdCard(LogBus.CmdEntry e) {
         LinearLayout card = Md3.filledCard(this);
+        android.animation.LayoutTransition lt =
+                new android.animation.LayoutTransition();
+        lt.setDuration(Md3.DUR_MEDIUM);
+        lt.setInterpolator(android.animation.LayoutTransition.CHANGING,
+                Md3.EMPHASIZED);
+        card.setLayoutTransition(lt);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -469,7 +623,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
         tv.setTextSize(12.5f);
         tv.setLineSpacing(0, 1.4f);
         tv.setTextColor(color);
-        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTypeface(Md3.monoTypeface());
         tv.setTextIsSelectable(true);
         return tv;
     }
@@ -495,7 +649,8 @@ public class MainActivity extends Activity implements LogBus.Listener {
         // Shell backend: MD3 segmented button (single-select).
         col.addView(sectionLabel(Strings.t("shell_backend")));
         LinearLayout backendCard = Md3.filledCard(this);
-        backendCard.addView(buildSegmented());
+        backendSeg = buildBackendSegmented();
+        backendCard.addView(backendSeg);
         shizukuStatus = Md3.text(this, "", Md3.Type.BODY_MEDIUM,
                 s.onSurfaceVariant);
         shizukuStatus.setPadding(0, Md3.dp(this, 12), 0, Md3.dp(this, 4));
@@ -615,74 +770,13 @@ public class MainActivity extends Activity implements LogBus.Listener {
         return v;
     }
 
-    /** MD3 segmented button: outlined container, full shape, check on
-     *  the selected segment, secondaryContainer fill. */
-    private View buildSegmented() {
-        LinearLayout seg = new LinearLayout(this);
-        seg.setOrientation(LinearLayout.HORIZONTAL);
-        seg.setBackground(Md3.shapeStroke(this, Color.TRANSPARENT,
-                s.outline, 20));
-        seg.setMinimumHeight(Md3.dp(this, 40));
-
-        segRootCheck = new Md3.IconView(this, Md3.Icon.CHECK,
-                s.onSecondaryContainer);
-        segRoot = segmentLabel("Root · uid 0");
-        seg.addView(segment(segRootCheck, segRoot, v -> setBackend("root")),
-                new LinearLayout.LayoutParams(0,
-                        LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-
-        View div = new View(this);
-        div.setBackgroundColor(s.outline);
-        seg.addView(div, new LinearLayout.LayoutParams(
-                Math.max(1, Md3.dp(this, 1)),
-                LinearLayout.LayoutParams.MATCH_PARENT));
-
-        segShizukuCheck = new Md3.IconView(this, Md3.Icon.CHECK,
-                s.onSecondaryContainer);
-        segShizuku = segmentLabel("Shizuku · uid 2000");
-        seg.addView(segment(segShizukuCheck, segShizuku,
-                        v -> setBackend("shizuku")),
-                new LinearLayout.LayoutParams(0,
-                        LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+    /** Backend picker. Labels use parentheses, not dot separators. */
+    private Md3.SegmentedView buildBackendSegmented() {
+        Md3.SegmentedView seg = new Md3.SegmentedView(this, new String[]{
+                "Root (uid 0)", "Shizuku (uid 2000)"},
+                "shizuku".equals(store.backend()) ? 1 : 0);
+        seg.setListener(idx -> setBackend(idx == 0 ? "root" : "shizuku"));
         return seg;
-    }
-
-    private LinearLayout segment(Md3.IconView check, TextView label,
-                                 View.OnClickListener cb) {
-        LinearLayout seg = new LinearLayout(this);
-        seg.setOrientation(LinearLayout.HORIZONTAL);
-        seg.setGravity(Gravity.CENTER);
-        seg.setPadding(Md3.dp(this, 12), Md3.dp(this, 10),
-                Md3.dp(this, 12), Md3.dp(this, 10));
-        seg.setOnClickListener(cb);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                Md3.dp(this, 18), Md3.dp(this, 18));
-        clp.setMarginEnd(Md3.dp(this, 8));
-        seg.addView(check, clp);
-        seg.addView(label);
-        seg.setTag(new View[]{check, label});
-        return seg;
-    }
-
-    private TextView segmentLabel(String text) {
-        return Md3.text(this, text, Md3.Type.LABEL_LARGE, s.onSurface);
-    }
-
-    private void paintSegment(View seg, boolean selected, boolean first) {
-        int radius = 20;
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(selected ? s.secondaryContainer : Color.TRANSPARENT);
-        float r = Md3.dp(this, radius);
-        g.setCornerRadii(first
-                ? new float[]{r, r, 0, 0, 0, 0, r, r}
-                : new float[]{0, 0, r, r, r, r, 0, 0});
-        seg.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(
-                        Md3.withAlpha(s.onSurface, 0.12f)), g, g));
-        View[] parts = (View[]) seg.getTag();
-        parts[0].setVisibility(selected ? View.VISIBLE : View.GONE);
-        ((TextView) parts[1]).setTextColor(selected
-                ? s.onSecondaryContainer : s.onSurface);
     }
 
     /** MD3 snackbar: inverseSurface, shape extraSmall, 16dp margin. */
@@ -712,7 +806,17 @@ public class MainActivity extends Activity implements LogBus.Listener {
         lp.setMargins(Md3.dp(this, 16), 0, Md3.dp(this, 16),
                 Md3.dp(this, 96)); // above navigation bar
         snackbarHost.addView(bar, lp);
-        uiHandler.postDelayed(() -> snackbarHost.removeView(bar), 4000);
+        bar.setAlpha(0f);
+        bar.setTranslationY(Md3.dp(this, 24));
+        bar.animate().alpha(1f).translationY(0f)
+                .setDuration(Md3.DUR_MEDIUM)
+                .setInterpolator(Md3.EMPHASIZED).start();
+        uiHandler.postDelayed(() -> bar.animate().alpha(0f)
+                .translationY(Md3.dp(this, 24))
+                .setDuration(Md3.DUR_SHORT)
+                .setInterpolator(Md3.EMPHASIZED)
+                .withEndAction(() -> snackbarHost.removeView(bar))
+                .start(), 4000);
     }
 
     // --- actions --------------------------------------------------------------
@@ -831,6 +935,24 @@ public class MainActivity extends Activity implements LogBus.Listener {
         g.setShape(GradientDrawable.OVAL);
         g.setColor(dotColor);
         statusDot.setBackground(g);
+        if (executing && dotPulse == null) {
+            dotPulse = android.animation.ValueAnimator.ofFloat(1f, 1.35f);
+            dotPulse.setDuration(550);
+            dotPulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            dotPulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            dotPulse.setInterpolator(Md3.EMPHASIZED);
+            dotPulse.addUpdateListener(a -> {
+                float sc = (float) a.getAnimatedValue();
+                statusDot.setScaleX(sc);
+                statusDot.setScaleY(sc);
+            });
+            dotPulse.start();
+        } else if (!executing && dotPulse != null) {
+            dotPulse.cancel();
+            dotPulse = null;
+            statusDot.setScaleX(1f);
+            statusDot.setScaleY(1f);
+        }
 
         Backends.Backend backend = Backends.current(store);
         statusBackend.setText(Strings.f("backend_line", backend.status()));
@@ -859,19 +981,22 @@ public class MainActivity extends Activity implements LogBus.Listener {
                             v -> startDaemon())));
         }
 
-        // Settings page state.
-        paintSegment((View) segRoot.getParent(),
-                "root".equals(store.backend()), true);
-        paintSegment((View) segShizuku.getParent(),
-                "shizuku".equals(store.backend()), false);
+        // Settings page state. Sync segmented controls without
+        // animation when the change came from elsewhere (guide).
+        int backendIdx = "shizuku".equals(store.backend()) ? 1 : 0;
+        if (backendSeg != null && backendSeg.selected() != backendIdx)
+            backendSeg.setSelected(backendIdx, false);
+        if (guideBackendSeg != null
+                && guideBackendSeg.selected() != backendIdx)
+            guideBackendSeg.setSelected(backendIdx, false);
         shizukuStatus.setText(Backends.shizuku().status());
         if (overlaySwitch.isChecked() != store.overlayEnabled())
             overlaySwitch.setChecked(store.overlayEnabled(), false);
         overlaySub.setText((store.overlayEnabled()
                         ? Strings.t("on") : Strings.t("off"))
-                + " · " + Strings.t("permission") + " "
+                + " (" + Strings.t("permission") + " "
                 + (Settings.canDrawOverlays(this)
-                        ? Strings.t("granted") : Strings.t("missing")));
+                        ? Strings.t("granted") : Strings.t("missing")) + ")");
         PowerManager pm = getSystemService(PowerManager.class);
         boolean exempt = pm != null
                 && pm.isIgnoringBatteryOptimizations(getPackageName());
@@ -879,7 +1004,6 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 : Strings.t("not_granted"));
         permSub.setText(hasCalPerm() && hasWritePerm()
                 ? Strings.t("granted") : Strings.t("missing"));
-        paintLangSegment();
     }
 
     private int batteryPercent() {
@@ -939,60 +1063,32 @@ public class MainActivity extends Activity implements LogBus.Listener {
 
     // --- language -------------------------------------------------------------
     private View buildLangSegmented() {
-        langSeg = new LinearLayout(this);
-        langSeg.setOrientation(LinearLayout.HORIZONTAL);
-        langSeg.setBackground(Md3.shapeStroke(this, Color.TRANSPARENT,
-                s.outline, 20));
-        langSeg.setMinimumHeight(Md3.dp(this, 40));
         String[] modes = {"system", "zh", "en"};
-        String[] labels = {Strings.t("lang_system"), "中文", "English"};
-        for (int i = 0; i < 3; i++) {
-            final String mode = modes[i];
-            if (i > 0) {
-                View div = new View(this);
-                div.setBackgroundColor(s.outline);
-                langSeg.addView(div, new LinearLayout.LayoutParams(
-                        Math.max(1, Md3.dp(this, 1)),
-                        LinearLayout.LayoutParams.MATCH_PARENT));
+        int initial = 0;
+        for (int i = 0; i < modes.length; i++)
+            if (modes[i].equals(Strings.mode(this))) initial = i;
+        langSeg = new Md3.SegmentedView(this, new String[]{
+                Strings.t("lang_system"), "中文", "English"}, initial);
+        langSeg.setListener(idx -> {
+            if (!modes[idx].equals(Strings.mode(this))) {
+                Strings.setMode(this, modes[idx]);
+                recreate();
             }
-            Md3.IconView check = new Md3.IconView(this, Md3.Icon.CHECK,
-                    s.onSecondaryContainer);
-            LinearLayout item = segment(check, segmentLabel(labels[i]), v -> {
-                if (!mode.equals(Strings.mode(this))) {
-                    Strings.setMode(this, mode);
-                    recreate();
-                }
-            });
-            item.setTag(new View[]{check,
-                    item.getChildAt(1)});
-            langSeg.addView(item, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        }
-        langSeg.post(this::paintLangSegment);
+        });
         return langSeg;
     }
 
-    private void paintLangSegment() {
-        if (langSeg == null) return;
-        String mode = Strings.mode(this);
-        String[] modes = {"system", "zh", "en"};
-        int child = 0;
-        for (int i = 0; i < langSeg.getChildCount(); i++) {
-            View v = langSeg.getChildAt(i);
-            if (!(v instanceof LinearLayout)) continue;
-            boolean sel = modes[child].equals(mode);
-            paintSegment(v, sel, child == 0);
-            if (child == 1 && sel) {
-                GradientDrawable g = new GradientDrawable();
-                g.setColor(s.secondaryContainer);
-                v.setBackground(g);
-            }
-            child++;
-        }
-    }
-
     // --- first-run guide --------------------------------------------------------
-    private void showGuide(int step) {
+    private void showGuide(int step) { showGuide(step, 0); }
+
+    /**
+     * One guide step. Content column is capped at 560dp and centered,
+     * top-anchored with a fixed vertical rhythm; only the body text
+     * scrolls. Controls keep their spec heights (segmented 40dp,
+     * buttons 40dp) and never absorb leftover space. dir: +1 forward,
+     * -1 back, 0 first show; drives the slide direction.
+     */
+    private void showGuide(int step, int dir) {
         guideStep = step;
         guideHost.removeAllViews();
         guideHost.setVisibility(View.VISIBLE);
@@ -1006,15 +1102,15 @@ public class MainActivity extends Activity implements LogBus.Listener {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         int pad = Md3.dp(this, 24);
-        col.setPadding(pad, Md3.dp(this, 48), pad, Md3.dp(this, 24));
+        col.setPadding(pad, Md3.dp(this, 56), pad, Md3.dp(this, 24));
 
         Logo.LogoView logo = new Logo.LogoView(this,
                 s.surface, s.primary, s.onSurface);
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
-                Md3.dp(this, 96), Md3.dp(this, 96));
+                Md3.dp(this, 80), Md3.dp(this, 80));
         logoLp.gravity = Gravity.CENTER_HORIZONTAL;
         col.addView(logo, logoLp);
-        col.addView(spacer(16));
+        col.addView(spacer(24));
 
         TextView title = Md3.text(this, Strings.t(titles[step]),
                 Md3.Type.HEADLINE_SMALL, s.onSurface);
@@ -1025,12 +1121,14 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 Md3.Type.BODY_LARGE, s.onSurfaceVariant);
         body.setLineSpacing(0, 1.5f);
         ScrollView bodyScroll = new ScrollView(this);
-        bodyScroll.addView(body);
+        bodyScroll.addView(body, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
         col.addView(bodyScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        col.addView(spacer(16));
+        col.addView(spacer(24));
 
-        // Step action (each skippable via Next/Skip).
+        // Step action (each skippable via Next/Skip). Fixed heights.
         switch (step) {
             case 1:
                 col.addView(Md3.row(this, Md3.filledButton(this,
@@ -1045,8 +1143,10 @@ public class MainActivity extends Activity implements LogBus.Listener {
                         Strings.t("g3_action"), v -> genSecret())));
                 break;
             case 3:
-                col.addView(buildSegmented());
-                refreshStatus();
+                guideBackendSeg = buildBackendSegmented();
+                col.addView(guideBackendSeg, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        Md3.dp(this, 40)));
                 break;
             case 4:
                 col.addView(Md3.row(this, Md3.filledButton(this,
@@ -1058,7 +1158,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
             default:
                 break;
         }
-        col.addView(spacer(16));
+        col.addView(spacer(24));
 
         // Dots.
         LinearLayout dots = new LinearLayout(this);
@@ -1072,6 +1172,13 @@ public class MainActivity extends Activity implements LogBus.Listener {
                     Md3.dp(this, i == step ? 10 : 8));
             dlp.setMargins(Md3.dp(this, 4), 0, Md3.dp(this, 4), 0);
             dots.addView(d, dlp);
+            if (i == step) {
+                d.setScaleX(0.4f);
+                d.setScaleY(0.4f);
+                d.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(Md3.DUR_MEDIUM)
+                        .setInterpolator(Md3.EMPHASIZED).start();
+            }
         }
         col.addView(dots);
         col.addView(spacer(16));
@@ -1082,7 +1189,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
         nav.setGravity(Gravity.CENTER_VERTICAL);
         if (step > 0) {
             nav.addView(Md3.textButton(this, Strings.t("guide_back"),
-                    v -> showGuide(step - 1)));
+                    v -> showGuide(step - 1, -1)));
         }
         View flex = new View(this);
         nav.addView(flex, new LinearLayout.LayoutParams(0, 1, 1f));
@@ -1093,7 +1200,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 last ? Strings.t("guide_done") : Strings.t("guide_next"),
                 v -> {
                     if (last) finishGuide();
-                    else showGuide(step + 1);
+                    else showGuide(step + 1, 1);
                 });
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1102,15 +1209,27 @@ public class MainActivity extends Activity implements LogBus.Listener {
         nav.addView(next, nlp);
         col.addView(nav);
 
-        guideHost.addView(col, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                Math.min(screenW, Md3.dp(this, 560)),
+                FrameLayout.LayoutParams.MATCH_PARENT);
+        clp.gravity = Gravity.CENTER_HORIZONTAL;
+        guideHost.addView(col, clp);
+        Md3.enterSlide(col, dir == 0 ? 0 : dir * 40);
+        if (step == 3) refreshStatus();
     }
 
     private void finishGuide() {
         store.setGuideDone(true);
-        guideHost.setVisibility(View.GONE);
-        guideHost.removeAllViews();
+        guideBackendSeg = null;
+        guideHost.animate().alpha(0f)
+                .setDuration(Md3.DUR_SHORT)
+                .setInterpolator(Md3.EMPHASIZED)
+                .withEndAction(() -> {
+                    guideHost.setVisibility(View.GONE);
+                    guideHost.setAlpha(1f);
+                    guideHost.removeAllViews();
+                }).start();
         refreshStatus();
     }
 }
