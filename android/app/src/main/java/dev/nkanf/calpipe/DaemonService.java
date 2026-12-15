@@ -33,11 +33,11 @@ import java.util.regex.Matcher;
 /**
  * calpipe daemon: foreground service, ContentObserver realtime scan
  * (50ms coalesce) + fixed 2s poll fallback, no backoff,
- * HMAC-verified req execution (single tool: root shell), ack/res writeback
+ * HMAC-verified req execution (single tool: shell, root or Shizuku backend), ack/res writeback
  * into the req's calendar, hb/cap reserved slots in the calpipe calendar.
  */
 public class DaemonService extends Service {
-    public static final String VERSION = "1.3";
+    public static final String VERSION = "2.0";
     public static final String ACTION_SCAN_NOW = "dev.nkanf.calpipe.SCAN_NOW";
     static final long ALL_DAY_2099_UTC = 4070908800000L;
     static final long POLL_MS = 2_000;
@@ -116,9 +116,12 @@ public class DaemonService extends Service {
         handler = new Handler(Looper.getMainLooper());
         executor = Executors.newSingleThreadExecutor();
         hbExecutor = Executors.newSingleThreadExecutor();
-        // Warm the persistent root shell off-thread so the first req does
-        // not pay su spawn (~110ms measured).
-        new Thread(Shell::warmUp, "calpipe-shell-warmup").start();
+        // Warm the selected shell backend off-thread so the first req does
+        // not pay spawn/bind latency.
+        Backends.shizuku().init(this);
+        Backends.Backend backend = Backends.current(store);
+        LogBus.backendInfo = backend.status();
+        new Thread(backend::warmUp, "calpipe-shell-warmup").start();
         startForeground(2, buildNotification());
         running = true;
         LogBus.daemonState = "running";
@@ -159,7 +162,8 @@ public class DaemonService extends Service {
             getContentResolver().unregisterContentObserver(observer);
         if (executor != null) executor.shutdownNow();
         if (hbExecutor != null) hbExecutor.shutdownNow();
-        Shell.shutdown(); // kill switch also drops the root shell
+        Backends.root().shutdown(); // kill switch drops both backends
+        Backends.shizuku().shutdown();
         LogBus.log("daemon stopped");
         super.onDestroy();
     }
@@ -173,7 +177,7 @@ public class DaemonService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, "calpipe-daemon")
                 .setContentTitle("calpipe daemon")
-                .setContentText("root shell over calendar; tap to manage")
+                .setContentText("shell over calendar; tap to manage")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(pi)
                 .setOngoing(true)
@@ -325,9 +329,13 @@ public class DaemonService extends Service {
                 cap.put("version", VERSION);
                 cap.put("protocol", 1);
                 cap.put("secret_set", !secret.isEmpty());
+                Backends.Backend backend = Backends.current(store);
+                LogBus.backendInfo = backend.status();
                 JSONObject shell = new JSONObject();
                 shell.put("name", "shell");
-                shell.put("root", true);
+                shell.put("backend", backend.name());
+                shell.put("uid", backend.uid());
+                shell.put("root", backend.uid() == 0);
                 shell.put("timeout_default", 30);
                 shell.put("timeout_max", 300);
                 JSONObject schema = new JSONObject();
@@ -351,6 +359,9 @@ public class DaemonService extends Service {
                 hb.put("ts", System.currentTimeMillis() / 1000);
                 hb.put("poll_interval_s", POLL_MS / 1000);
                 hb.put("secret_set", !secret.isEmpty());
+                hb.put("backend", backend.name());
+                hb.put("uid", backend.uid());
+                LogBus.lastHbMs = System.currentTimeMillis();
                 upsertReserved("calpipe/1 hb phone",
                         Protocol.signToDescription(hb, secret));
             } catch (Exception e) {
@@ -514,7 +525,7 @@ public class DaemonService extends Service {
             long ackMs = System.currentTimeMillis() - ackT0;
             LogBus.log("exec " + r.id + " shell timeout=" + timeout + "s cmd="
                     + (cmd.length() > 120 ? cmd.substring(0, 120) + "..." : cmd));
-            Shell.Result res = Shell.run(cmd, timeout);
+            Shell.Result res = Backends.current(store).run(cmd, timeout);
             if (res.timedOut) {
                 LogBus.log("exec " + r.id + " TIMEOUT after " + timeout + "s");
                 logTiming(r, scanMs, verifyMs, ackMs, res.durationMs,

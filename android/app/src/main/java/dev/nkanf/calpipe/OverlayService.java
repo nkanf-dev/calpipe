@@ -1,12 +1,15 @@
 package dev.nkanf.calpipe;
 
+import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -14,19 +17,31 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.List;
 
-/** Foreground service carrying a draggable status overlay. */
+/**
+ * Floating ball overlay. Collapsed: a small ball whose dot shows daemon
+ * state (green running / amber executing, breathing / grey stopped).
+ * Tap expands a panel with status + recent log; tap again (or the
+ * collapse affordance) shrinks back. Draggable, snaps to the nearest
+ * screen edge on release. Long-press closes.
+ */
 public class OverlayService extends Service implements LogBus.Listener {
     private WindowManager wm;
-    private LinearLayout root;
-    private TextView body;
-    private TextView header;
-    private boolean expanded = true;
+    private FrameLayout root;
+    private View ball;
+    private View ballDot;
+    private LinearLayout panel;
+    private TextView panelHeader;
+    private TextView panelBody;
+    private boolean expanded = false;
+    private WindowManager.LayoutParams params;
+    private ValueAnimator breathe;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override public void run() { refresh(); handler.postDelayed(this, 1000); }
@@ -40,101 +55,232 @@ public class OverlayService extends Service implements LogBus.Listener {
         NotificationChannel ch = new NotificationChannel(
                 "calpipe", "calpipe", NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        PendingIntent pi = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, "calpipe")
                 .setContentTitle("calpipe overlay")
-                .setContentText("overlay running")
+                .setContentText("floating status ball; long-press ball to close")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentIntent(pi)
+                .setOngoing(true)
                 .build();
         startForeground(1, n);
         buildOverlay();
         LogBus.addListener(this);
         handler.post(ticker);
-        LogBus.log("overlay service started");
+        LogBus.log("overlay ball started");
     }
 
     private void buildOverlay() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.argb(220, 20, 20, 24));
-        root.setPadding(24, 16, 24, 16);
+        root = new FrameLayout(this);
 
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        header = new TextView(this);
-        header.setText("calpipe");
-        header.setTextColor(Color.WHITE);
-        header.setTextSize(14);
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        top.addView(header, hp);
-        Button close = new Button(this);
-        close.setText("×");
-        close.setOnClickListener(v -> stopSelf());
-        top.addView(close);
-        root.addView(top);
+        // Ball: dark disc + status dot + "cp" glyph.
+        FrameLayout ballWrap = new FrameLayout(this);
+        int ballSize = Ui.dp(this, 52);
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(0xE61A2129);
+        disc.setStroke(Ui.dp(this, 1), 0xFF2E3B47);
+        ballWrap.setBackground(disc);
+        TextView glyph = new TextView(this);
+        glyph.setText("cp");
+        glyph.setTextColor(Color.WHITE);
+        glyph.setTextSize(15);
+        glyph.setTypeface(null, android.graphics.Typeface.BOLD);
+        glyph.setGravity(Gravity.CENTER);
+        ballWrap.addView(glyph, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        ballDot = new View(this);
+        int dotSize = Ui.dp(this, 12);
+        FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dotSize, dotSize);
+        dlp.gravity = Gravity.TOP | Gravity.END;
+        dlp.setMargins(0, Ui.dp(this, 2), Ui.dp(this, 2), 0);
+        ballWrap.addView(ballDot, dlp);
+        ball = ballWrap;
+        root.addView(ball, new FrameLayout.LayoutParams(ballSize, ballSize));
 
-        body = new TextView(this);
-        body.setTextColor(Color.rgb(180, 255, 180));
-        body.setTextSize(11);
-        body.setMaxLines(12);
-        root.addView(body);
+        // Panel (hidden until tap).
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.rounded(this, 0xF01A2129, 16));
+        int pp = Ui.dp(this, 14);
+        panel.setPadding(pp, pp, pp, pp);
+        panelHeader = new TextView(this);
+        panelHeader.setTextColor(Color.WHITE);
+        panelHeader.setTextSize(13);
+        panelHeader.setTypeface(null, android.graphics.Typeface.BOLD);
+        panel.addView(panelHeader);
+        panelBody = new TextView(this);
+        panelBody.setTextColor(0xFFB9CBD9);
+        panelBody.setTextSize(11);
+        panelBody.setTypeface(android.graphics.Typeface.MONOSPACE);
+        panelBody.setMaxLines(10);
+        panelBody.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        panel.addView(panelBody);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView open = panelButton("Open app", v -> {
+            Intent i = new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        });
+        TextView collapse = panelButton("Collapse", v -> setExpanded(false));
+        TextView close = panelButton("Close", v -> {
+            new Store(this).setOverlayEnabled(false);
+            stopSelf();
+        });
+        actions.addView(open, weightLp());
+        actions.addView(collapse, weightLp());
+        actions.addView(close, weightLp());
+        panel.addView(actions);
+        panel.setVisibility(View.GONE);
+        root.addView(panel, new FrameLayout.LayoutParams(
+                Ui.dp(this, 300), FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+        params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
-        p.gravity = Gravity.TOP | Gravity.START;
-        p.x = 40; p.y = 200;
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.x = Ui.dp(this, 12);
+        params.y = Ui.dp(this, 160);
 
-        // Drag to move; a tap (minimal movement) toggles expand/collapse.
+        attachTouch();
+        wm.addView(root, params);
+        refresh();
+    }
+
+    private LinearLayout.LayoutParams weightLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
+        return lp;
+    }
+
+    private TextView panelButton(String text, View.OnClickListener cb) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setGravity(Gravity.CENTER);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(12.5f);
+        t.setBackground(Ui.rounded(this, 0xFF26313D, 10));
+        t.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
+        t.setOnClickListener(cb);
+        return t;
+    }
+
+    private void setExpanded(boolean e) {
+        expanded = e;
+        panel.setVisibility(e ? View.VISIBLE : View.GONE);
+        ball.setVisibility(e ? View.GONE : View.VISIBLE);
+        refresh();
+    }
+
+    private void attachTouch() {
         final int[] start = new int[4];
         final long[] downAt = new long[1];
-        root.setOnTouchListener((v, e) -> {
+        final boolean[] moved = new boolean[1];
+        View.OnTouchListener drag = (v, e) -> {
             switch (e.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    start[0] = p.x; start[1] = p.y;
+                    start[0] = params.x; start[1] = params.y;
                     start[2] = (int) e.getRawX(); start[3] = (int) e.getRawY();
                     downAt[0] = System.currentTimeMillis();
+                    moved[0] = false;
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    p.x = start[0] + (int) e.getRawX() - start[2];
-                    p.y = start[1] + (int) e.getRawY() - start[3];
-                    wm.updateViewLayout(root, p);
+                    int dx = (int) e.getRawX() - start[2];
+                    int dy = (int) e.getRawY() - start[3];
+                    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved[0] = true;
+                    if (moved[0]) {
+                        params.x = start[0] + dx;
+                        params.y = start[1] + dy;
+                        wm.updateViewLayout(root, params);
+                    }
                     return true;
                 case MotionEvent.ACTION_UP:
-                    int dx = Math.abs((int) e.getRawX() - start[2]);
-                    int dy = Math.abs((int) e.getRawY() - start[3]);
-                    if (dx < 12 && dy < 12
-                            && System.currentTimeMillis() - downAt[0] < 400) {
-                        expanded = !expanded;
-                        body.setVisibility(expanded ? View.VISIBLE : View.GONE);
+                    long held = System.currentTimeMillis() - downAt[0];
+                    if (!moved[0] && held > 600 && !expanded) {
+                        new Store(this).setOverlayEnabled(false);
+                        LogBus.log("overlay closed by long-press");
+                        stopSelf();
+                    } else if (!moved[0] && held < 400) {
+                        setExpanded(!expanded);
+                    } else if (moved[0]) {
+                        snapToEdge();
                     }
                     return true;
             }
             return false;
+        };
+        ball.setOnTouchListener(drag);
+        panelHeader.setOnTouchListener(drag);
+    }
+
+    private void snapToEdge() {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int w = root.getWidth();
+        int targetX = (params.x + w / 2 < screenW / 2)
+                ? Ui.dp(this, 8)
+                : screenW - w - Ui.dp(this, 8);
+        ValueAnimator anim = ValueAnimator.ofInt(params.x, targetX);
+        anim.setDuration(220);
+        anim.setInterpolator(new DecelerateInterpolator());
+        anim.addUpdateListener(a -> {
+            params.x = (int) a.getAnimatedValue();
+            try { wm.updateViewLayout(root, params); } catch (Exception ignored) {}
         });
-        wm.addView(root, p);
-        refresh();
+        anim.start();
     }
 
     private void refresh() {
-        if (body == null) return;
+        boolean running = DaemonService.running;
+        boolean executing = LogBus.executing;
+        int color = !running ? 0xFF8FA3B5
+                : executing ? Ui.warn(this) : Ui.accent(this);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(color);
+        dot.setStroke(Ui.dp(this, 2), 0xFF1A2129);
+        if (ballDot != null) ballDot.setBackground(dot);
+
+        // Breathing while executing.
+        if (executing && breathe == null && ball != null) {
+            breathe = ValueAnimator.ofFloat(1f, 1.14f);
+            breathe.setDuration(550);
+            breathe.setRepeatMode(ValueAnimator.REVERSE);
+            breathe.setRepeatCount(ValueAnimator.INFINITE);
+            breathe.addUpdateListener(a -> {
+                float s = (float) a.getAnimatedValue();
+                ball.setScaleX(s);
+                ball.setScaleY(s);
+            });
+            breathe.start();
+        } else if (!executing && breathe != null) {
+            breathe.cancel();
+            breathe = null;
+            if (ball != null) { ball.setScaleX(1f); ball.setScaleY(1f); }
+        }
+
+        if (!expanded || panelHeader == null) return;
         long now = System.currentTimeMillis();
-        long up = (now - LogBus.serviceStartMs) / 1000;
-        String hb = LogBus.lastObserverMs == 0 ? "no observer event yet"
-                : "last observer " + (now - LogBus.lastObserverMs) / 1000 + "s ago";
-        String scan = LogBus.scanIntervalMs == 0 ? "scan off"
-                : "scan " + LogBus.scanIntervalMs / 1000 + "s";
-        header.setText("calpipe daemon=" + LogBus.daemonState + " · " + scan
-                + " · up " + up + "s · " + hb);
-        List<String> lines = LogBus.snapshot();
+        long hbAge = LogBus.lastHbMs == 0 ? -1 : (now - LogBus.lastHbMs) / 1000;
+        panelHeader.setText("calpipe · "
+                + (running ? (executing ? "executing" : "running") : "stopped")
+                + " · " + LogBus.backendInfo);
         StringBuilder sb = new StringBuilder();
-        int from = Math.max(0, lines.size() - 10);
-        for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
-        body.setText(sb.toString().trim());
+        sb.append("hb ").append(hbAge < 0 ? "—" : hbAge + "s ago")
+          .append(" · last ").append(DaemonService.lastExecInfo).append('\n');
+        List<String> lines = LogBus.snapshot();
+        int from = Math.max(0, lines.size() - 8);
+        for (int i = from; i < lines.size(); i++)
+            sb.append(lines.get(i)).append('\n');
+        panelBody.setText(sb.toString().trim());
     }
 
     @Override public void onLog(String line) {
@@ -143,9 +289,12 @@ public class OverlayService extends Service implements LogBus.Listener {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(ticker);
+        if (breathe != null) breathe.cancel();
         LogBus.removeListener(this);
-        if (root != null) wm.removeView(root);
-        LogBus.log("overlay service stopped");
+        if (root != null) {
+            try { wm.removeView(root); } catch (Exception ignored) {}
+        }
+        LogBus.log("overlay ball stopped");
         super.onDestroy();
     }
 }

@@ -43,6 +43,21 @@ public final class Store {
         prefs().edit().putString("secret", s == null ? "" : s.trim()).apply();
     }
 
+    /** Shell backend: "root" (su, uid 0) or "shizuku" (shell, uid 2000). */
+    public String backend() { return prefs().getString("backend", "root"); }
+
+    public void setBackend(String b) {
+        prefs().edit().putString("backend", b).apply();
+    }
+
+    public boolean overlayEnabled() {
+        return prefs().getBoolean("overlay", false);
+    }
+
+    public void setOverlayEnabled(boolean e) {
+        prefs().edit().putBoolean("overlay", e).apply();
+    }
+
     public boolean enabled() { return prefs().getBoolean("enabled", false); }
 
     public void setEnabled(boolean e) {

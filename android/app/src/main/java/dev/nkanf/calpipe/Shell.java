@@ -47,12 +47,27 @@ public final class Shell {
 
     private static final Object LOCK = new Object();
     private static final SecureRandom RNG = new SecureRandom();
+    private static String[] processCmd = {"su"};
+    private static String label = "root";
     private static Process proc;
     private static OutputStream stdin;
     private static MarkerReader outReader;
     private static MarkerReader errReader;
     private static int shellPid = -1; // self-reported via $$; reflection
                                       // into Process is unreliable
+
+    /** Configure which process backs this shell (su for root backend,
+     *  sh inside the Shizuku UserService process). Call before warmUp. */
+    public static void configure(String[] cmd, String lbl) {
+        synchronized (LOCK) {
+            if (java.util.Arrays.equals(processCmd, cmd)) { label = lbl; return; }
+            teardownLocked();
+            processCmd = cmd;
+            label = lbl;
+        }
+    }
+
+    public static String label() { return label; }
 
     /** Spawn the shell ahead of first use (daemon start). Blocking; call
      *  from a background thread. */
@@ -61,7 +76,7 @@ public final class Shell {
             try {
                 ensureShellLocked();
             } catch (Exception e) {
-                LogBus.log("root shell warmup failed: " + e);
+                LogBus.log(label + " shell warmup failed: " + e);
             }
         }
     }
@@ -76,7 +91,12 @@ public final class Shell {
 
     public static Result run(String cmd, int timeoutSec) {
         synchronized (LOCK) {
-            return runLocked(cmd, timeoutSec);
+            LogBus.executing = true;
+            try {
+                return runLocked(cmd, timeoutSec);
+            } finally {
+                LogBus.executing = false;
+            }
         }
     }
 
@@ -110,10 +130,10 @@ public final class Shell {
                     r.exit = -1;
                     r.stdout = outReader.outputText();
                     r.stderr = errReader.outputText()
-                            + "\n[calpipe] root shell died; respawning";
+                            + "\n[calpipe] " + label + " shell died; respawning";
                     r.truncated = outReader.truncated || errReader.truncated;
                     teardownLocked();
-                    LogBus.log("root shell died mid-command; will respawn");
+                    LogBus.log(label + " shell died mid-command; will respawn");
                     return r;
                 }
                 r.timedOut = true;
@@ -155,7 +175,7 @@ public final class Shell {
         }
         teardownLocked();
         long t0 = System.currentTimeMillis();
-        ProcessBuilder pb = new ProcessBuilder("su");
+        ProcessBuilder pb = new ProcessBuilder(processCmd);
         pb.environment().put("ENV", ""); // no mksh rc file
         proc = pb.start();
         stdin = proc.getOutputStream();
@@ -179,14 +199,14 @@ public final class Shell {
         if (probe.exit != 0 || !probe.stdout.startsWith("calpipe-shell-ok ")) {
             teardownLocked();
             throw new IllegalStateException(
-                    "root shell probe failed exit=" + probe.exit
+                    label + " shell probe failed exit=" + probe.exit
                             + " stderr=" + probe.stderr.trim());
         }
         try {
             shellPid = Integer.parseInt(
                     probe.stdout.trim().split("\\s+")[1]);
         } catch (Exception ignored) { shellPid = pidOf(proc); }
-        LogBus.log("root shell spawned pid=" + shellPid + " ready in "
+        LogBus.log(label + " shell spawned pid=" + shellPid + " ready in "
                 + (System.currentTimeMillis() - t0) + "ms");
     }
 
@@ -345,7 +365,7 @@ public final class Shell {
                     + "do kill_tree $c; done; kill -9 $1 2>/dev/null; }; "
                     + "kill_tree " + pid;
             try {
-                Process k = new ProcessBuilder("su", "-c", script)
+                Process k = new ProcessBuilder(processCmd[0], "-c", script)
                         .redirectErrorStream(true).start();
                 k.waitFor(5, TimeUnit.SECONDS);
                 k.destroyForcibly();

@@ -93,3 +93,32 @@ switch and visible foreground notification remain mandatory.
   stops execution without uninstalling.
 - The shell tool is flagged root=true in cap; there is exactly one
   privileged capability and it is total.
+
+## v2.0: UI redesign + Shizuku backend (2026-12-16)
+
+- UI: three pages (Status / Log / Settings) behind a bottom tab bar,
+  clean cards, dark-mode aware, zero dependencies. Demo probes removed.
+  Status shows daemon state dot, backend + uid, heartbeat age, battery,
+  scan mode, last execution. Settings: backend segmented control,
+  secret pairing, overlay toggle, battery exemption, permissions.
+- Overlay: floating ball with status dot (green running / amber
+  executing with breathing scale / grey stopped). Tap expands panel
+  (status, backend, hb age, last exec, recent log, Open/Collapse/Close),
+  drag snaps to nearest edge, long-press ball closes.
+- Shell backends: `root` (persistent su, uid 0) and `shizuku`
+  (Shizuku UserService process, uid 2000 via ADB-started Shizuku, or
+  uid 0 if Shizuku was root-started). Selected in Settings, persisted,
+  declared in cap (`backend`, `uid`, `root` = uid==0) and hb.
+  Switching while daemon runs warms the new backend immediately.
+- Shizuku integration: official API 13.1.5 (latest on Maven Central),
+  api/aidl/shared/provider classes.jar vendored in android/libs (MIT)
+  because the manual build chain has no dependency resolution; jars go
+  on javac classpath and d8 input. ShizukuProvider declared in manifest
+  by hand (authority dev.nkanf.calpipe.shizuku, API_V23 permission,
+  V3_SUPPORT meta-data). Execution via UserService (Shizuku.newProcess
+  is private/deprecated): ShizukuShellService is loaded by name by the
+  Shizuku server, hand-written Binder transact (no AIDL step), reuses
+  the persistent-shell engine with `sh` inside that process.
+- Not yet verified on device: Shizuku bind/permission/exec round-trip
+  (needs Shizuku app installed + started + granted), overlay ball
+  gestures, dark mode rendering.

@@ -5,8 +5,10 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,9 +16,10 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.Base64;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -24,18 +27,30 @@ import android.widget.TextView;
 import java.security.SecureRandom;
 
 /**
- * calpipe daemon v1 control panel: daemon status, secret pairing
- * (generate/copy or paste), kill switch, overlay, battery exemption.
- * A few demo probes remain at the bottom.
+ * calpipe 2.0 control panel. Three pages (status / log / settings)
+ * behind a bottom tab bar. No demo probes; the daemon is the product.
  */
 public class MainActivity extends Activity implements LogBus.Listener {
-    private TextView logView;
-    private TextView statusView;
-    private ScrollView scroll;
-    private EditText secretInput;
     private Store store;
+    private FrameLayout pages;
+    private View[] pageViews = new View[3];
+    private TextView[] tabViews = new TextView[3];
+    private int currentPage = 0;
+
+    // status page widgets
+    private TextView statusHeadline, statusBackend, statusMeta, statusLastExec;
+    private View statusDot;
+    private LinearLayout startStopRow;
+    // log page
+    private TextView logView;
+    private ScrollView logScroll;
+    // settings page
+    private EditText secretInput;
+    private TextView backendRootBtn, backendShizukuBtn, shizukuStatus;
+    private TextView overlayToggle, batteryStatus, permStatus;
+
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private final Runnable statusTicker = new Runnable() {
+    private final Runnable ticker = new Runnable() {
         @Override public void run() {
             refreshStatus();
             uiHandler.postDelayed(this, 1000);
@@ -45,17 +60,19 @@ public class MainActivity extends Activity implements LogBus.Listener {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         store = new Store(this);
+        Backends.shizuku().init(this);
         buildUi();
         LogBus.addListener(this);
         for (String line : LogBus.snapshot()) appendLine(line);
-        LogBus.log("calpipe daemon v" + DaemonService.VERSION + " panel");
-        if (!hasCalPerm()) requestCalPerms();
+        LogBus.log("calpipe v" + DaemonService.VERSION + " panel");
+        if (!hasCalPerm() || !hasWritePerm()) requestCalPerms();
+        showPage(0);
         refreshStatus();
-        uiHandler.post(statusTicker);
+        uiHandler.post(ticker);
     }
 
     @Override protected void onDestroy() {
-        uiHandler.removeCallbacks(statusTicker);
+        uiHandler.removeCallbacks(ticker);
         LogBus.removeListener(this);
         super.onDestroy();
     }
@@ -65,93 +82,254 @@ public class MainActivity extends Activity implements LogBus.Listener {
         refreshStatus();
     }
 
-    private Button btn(LinearLayout parent, String text, View.OnClickListener cb) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setOnClickListener(cb);
-        parent.addView(b);
-        return b;
-    }
-
+    // --- layout -------------------------------------------------------------
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(32, 48, 32, 32);
+        root.setBackgroundColor(Ui.bg(this));
 
-        TextView title = new TextView(this);
-        title.setText("calpipe daemon v" + DaemonService.VERSION);
-        title.setTextSize(18);
-        root.addView(title);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        int hp = Ui.dp(this, 20);
+        header.setPadding(hp, Ui.dp(this, 28), hp, Ui.dp(this, 8));
+        header.addView(Ui.title(this, "calpipe"));
+        TextView sub = new TextView(this);
+        sub.setText("shell over calendar · v" + DaemonService.VERSION);
+        sub.setTextColor(Ui.muted(this));
+        sub.setTextSize(13);
+        header.addView(sub);
+        root.addView(header);
 
-        statusView = new TextView(this);
-        statusView.setTextSize(13);
-        root.addView(statusView);
+        pages = new FrameLayout(this);
+        pageViews[0] = buildStatusPage();
+        pageViews[1] = buildLogPage();
+        pageViews[2] = buildSettingsPage();
+        for (View p : pageViews) pages.addView(p);
+        root.addView(pages, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        btn(root, "Start daemon", v -> startDaemon());
-        btn(root, "Stop daemon (kill switch)", v -> stopDaemon());
-        btn(root, "Scan now", v -> scanNow());
+        root.addView(buildTabBar());
+        setContentView(root);
+    }
 
+    private View buildTabBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(Ui.card(this));
+        bar.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 10));
+        String[] names = {"Status", "Log", "Settings"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView t = new TextView(this);
+            t.setText(names[i]);
+            t.setGravity(Gravity.CENTER);
+            t.setTextSize(14);
+            t.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            t.setOnClickListener(v -> showPage(idx));
+            tabViews[i] = t;
+            bar.addView(t, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        return bar;
+    }
+
+    private void showPage(int idx) {
+        currentPage = idx;
+        for (int i = 0; i < 3; i++) {
+            pageViews[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+            tabViews[i].setTextColor(i == idx ? Ui.accent(this) : Ui.muted(this));
+            tabViews[i].setTypeface(null, i == idx
+                    ? android.graphics.Typeface.BOLD
+                    : android.graphics.Typeface.NORMAL);
+        }
+        if (idx == 1) logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        refreshStatus();
+    }
+
+    private ScrollView pageScroll(LinearLayout content) {
+        ScrollView s = new ScrollView(this);
+        int p = Ui.dp(this, 16);
+        content.setPadding(p, Ui.dp(this, 8), p, p);
+        s.addView(content);
+        return s;
+    }
+
+    private View buildStatusPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout card = Ui.cardLayout(this);
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusDot = Ui.dot(this, Ui.muted(this), 14);
+        headRow.addView(statusDot);
+        statusHeadline = new TextView(this);
+        statusHeadline.setTextSize(20);
+        statusHeadline.setTextColor(Ui.text(this));
+        statusHeadline.setTypeface(null, android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(Ui.dp(this, 10), 0, 0, 0);
+        headRow.addView(statusHeadline, hlp);
+        card.addView(headRow);
+        statusBackend = Ui.value(this, "");
+        statusBackend.setPadding(0, Ui.dp(this, 8), 0, 0);
+        card.addView(statusBackend);
+        statusMeta = new TextView(this);
+        statusMeta.setTextColor(Ui.muted(this));
+        statusMeta.setTextSize(13);
+        statusMeta.setPadding(0, Ui.dp(this, 6), 0, 0);
+        card.addView(statusMeta);
+        col.addView(card);
+
+        LinearLayout execCard = Ui.cardLayout(this);
+        execCard.addView(Ui.label(this, "Last execution"));
+        statusLastExec = Ui.value(this, "none yet");
+        statusLastExec.setPadding(0, Ui.dp(this, 6), 0, 0);
+        execCard.addView(statusLastExec);
+        col.addView(execCard);
+
+        startStopRow = new LinearLayout(this);
+        startStopRow.setOrientation(LinearLayout.VERTICAL);
+        col.addView(startStopRow);
+
+        col.addView(Ui.row(this,
+                Ui.ghost(this, "Scan now", v -> scanNow()),
+                Ui.ghost(this, "Overlay", v -> toggleOverlay())));
+        return pageScroll(col);
+    }
+
+    private View buildLogPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(Ui.row(this,
+                Ui.ghost(this, "Copy log", v ->
+                        copyText(String.join("\n", LogBus.snapshot()))),
+                Ui.ghost(this, "Clear", v -> {
+                    LogBus.clear();
+                    logView.setText("");
+                })));
+        LinearLayout card = Ui.cardLayout(this);
+        logView = new TextView(this);
+        logView.setTextSize(11.5f);
+        logView.setTextColor(Ui.text(this));
+        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        logView.setTextIsSelectable(true);
+        card.addView(logView);
+        col.addView(card);
+        ScrollView s = pageScroll(col);
+        logScroll = s;
+        return s;
+    }
+
+    private View buildSettingsPage() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        // Backend
+        LinearLayout backendCard = Ui.cardLayout(this);
+        backendCard.addView(Ui.label(this, "Shell backend"));
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        backendRootBtn = segment("Root (uid 0)", v -> setBackend("root"));
+        backendShizukuBtn = segment("Shizuku (uid 2000)", v -> setBackend("shizuku"));
+        seg.addView(backendRootBtn, segLp());
+        seg.addView(backendShizukuBtn, segLp());
+        backendCard.addView(seg);
+        shizukuStatus = new TextView(this);
+        shizukuStatus.setTextSize(13);
+        shizukuStatus.setTextColor(Ui.muted(this));
+        backendCard.addView(shizukuStatus);
+        backendCard.addView(Ui.row(this,
+                Ui.ghost(this, "Request Shizuku permission", v -> {
+                    Backends.shizuku().requestPermission();
+                    refreshStatus();
+                })));
+        col.addView(backendCard);
+
+        // Secret
+        LinearLayout secretCard = Ui.cardLayout(this);
+        secretCard.addView(Ui.label(this, "Pairing secret"));
         secretInput = new EditText(this);
         secretInput.setHint("paste secret here");
         secretInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(secretInput);
-        btn(root, "Save pasted secret", v -> {
-            String s = secretInput.getText().toString().trim();
-            if (s.isEmpty()) { LogBus.log("secret input empty"); return; }
-            store.setSecret(s);
-            secretInput.setText("");
-            LogBus.log("secret saved (" + s.length() + " chars)");
-            refreshStatus();
-        });
-        btn(root, "Generate secret + copy (paste to agent side)", v -> genSecret());
-        btn(root, "Clear secret", v -> {
-            store.setSecret("");
-            LogBus.log("secret cleared; daemon will ignore reqs");
-            refreshStatus();
-        });
+        secretInput.setTextColor(Ui.text(this));
+        secretCard.addView(secretInput);
+        secretCard.addView(Ui.row(this,
+                Ui.primary(this, "Save pasted", v -> saveSecret()),
+                Ui.ghost(this, "Generate + copy", v -> genSecret())));
+        secretCard.addView(Ui.row(this,
+                Ui.ghost(this, "Clear secret", v -> {
+                    store.setSecret("");
+                    LogBus.log("secret cleared; daemon will ignore reqs");
+                    refreshStatus();
+                })));
+        col.addView(secretCard);
 
-        btn(root, "Start overlay", v -> startOverlay());
-        btn(root, "Stop overlay", v ->
-                stopService(new Intent(this, OverlayService.class)));
-        btn(root, "Battery optimization exemption", v -> requestBatteryExemption());
-        btn(root, "Open app settings (permissions)", v -> startActivity(
-                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + getPackageName()))));
-        btn(root, "Copy log", v -> copyText(String.join("\n", LogBus.snapshot())));
-
-        // leftover demo probes
-        btn(root, "Probe: su -c id", v -> runSu("id"));
-        btn(root, "Probe: delete calpipe-probe-* events", v -> deleteProbes());
-
-        scroll = new ScrollView(this);
-        logView = new TextView(this);
-        logView.setTextSize(12);
-        logView.setTextIsSelectable(true);
-        scroll.addView(logView);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+        // System
+        LinearLayout sysCard = Ui.cardLayout(this);
+        sysCard.addView(Ui.label(this, "System"));
+        overlayToggle = Ui.value(this, "");
+        overlayToggle.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        sysCard.addView(overlayToggle);
+        sysCard.addView(Ui.row(this,
+                Ui.ghost(this, "Toggle overlay ball", v -> toggleOverlay())));
+        batteryStatus = Ui.value(this, "");
+        batteryStatus.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        sysCard.addView(batteryStatus);
+        sysCard.addView(Ui.row(this,
+                Ui.ghost(this, "Battery exemption", v -> requestBatteryExemption())));
+        permStatus = Ui.value(this, "");
+        permStatus.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        sysCard.addView(permStatus);
+        sysCard.addView(Ui.row(this,
+                Ui.ghost(this, "App settings", v -> startActivity(
+                        new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName()))))));
+        col.addView(sysCard);
+        return pageScroll(col);
     }
 
-    private void refreshStatus() {
-        if (statusView == null) return;
-        PowerManager pm = getSystemService(PowerManager.class);
-        boolean exempt = pm != null
-                && pm.isIgnoringBatteryOptimizations(getPackageName());
-        statusView.setText(
-                "daemon: " + (DaemonService.running ? "RUNNING" : "stopped")
-                + " (enabled=" + store.enabled() + ")\n"
-                + "secret: " + (store.secret().isEmpty() ? "NOT SET" : "set")
-                + "  calendar perm: " + (hasCalPerm() && hasWritePerm()
-                        ? "granted" : "MISSING") + "\n"
-                + "battery exemption: " + (exempt ? "yes" : "NO")
-                + "  overlay perm: " + (Settings.canDrawOverlays(this)
-                        ? "yes" : "no") + "\n"
-                + "scan interval: " + (DaemonService.running
-                        ? DaemonService.currentPollMs / 1000 + "s fixed"
-                        : "off") + "\n"
-                + "last exec: " + DaemonService.lastExecInfo);
+    private LinearLayout.LayoutParams segLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        return lp;
+    }
+
+    private TextView segment(String text, View.OnClickListener cb) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setGravity(Gravity.CENTER);
+        t.setTextSize(14);
+        t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+        t.setOnClickListener(cb);
+        return t;
+    }
+
+    private void paintSegment(TextView t, boolean selected) {
+        t.setBackground(Ui.rounded(this,
+                selected ? Ui.accent(this) : Ui.bg(this), 12));
+        t.setTextColor(selected ? 0xFFFFFFFF : Ui.muted(this));
+    }
+
+    // --- actions --------------------------------------------------------------
+    private void setBackend(String b) {
+        if (b.equals(store.backend())) return;
+        store.setBackend(b);
+        LogBus.log("backend switched to " + b
+                + (DaemonService.running ? "; restart daemon to apply warmup" : ""));
+        if (DaemonService.running) {
+            // Apply immediately: warm the new backend, cap/hb rewrite on
+            // next reserved-slot write; force one via scan trigger path.
+            Backends.current(store).warmUp();
+            scanNow();
+        }
+        refreshStatus();
     }
 
     private void startDaemon() {
@@ -166,21 +344,46 @@ public class MainActivity extends Activity implements LogBus.Listener {
         refreshStatus();
     }
 
+    private void stopDaemon() {
+        store.setEnabled(false);
+        stopService(new Intent(this, DaemonService.class));
+        LogBus.log("daemon stop requested (kill switch)");
+        refreshStatus();
+    }
+
     private void scanNow() {
         if (!DaemonService.running) {
             LogBus.log("scan now: daemon not running");
             return;
         }
-        Intent i = new Intent(this, DaemonService.class)
-                .setAction(DaemonService.ACTION_SCAN_NOW);
-        startForegroundService(i);
+        startForegroundService(new Intent(this, DaemonService.class)
+                .setAction(DaemonService.ACTION_SCAN_NOW));
         LogBus.log("manual scan requested");
     }
 
-    private void stopDaemon() {
-        store.setEnabled(false);
-        stopService(new Intent(this, DaemonService.class));
-        LogBus.log("daemon stop requested (kill switch)");
+    private void toggleOverlay() {
+        if (store.overlayEnabled()) {
+            store.setOverlayEnabled(false);
+            stopService(new Intent(this, OverlayService.class));
+        } else {
+            if (!Settings.canDrawOverlays(this)) {
+                LogBus.log("overlay permission missing; opening settings");
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+                return;
+            }
+            store.setOverlayEnabled(true);
+            startForegroundService(new Intent(this, OverlayService.class));
+        }
+        refreshStatus();
+    }
+
+    private void saveSecret() {
+        String s = secretInput.getText().toString().trim();
+        if (s.isEmpty()) { LogBus.log("secret input empty"); return; }
+        store.setSecret(s);
+        secretInput.setText("");
+        LogBus.log("secret saved (" + s.length() + " chars)");
         refreshStatus();
     }
 
@@ -196,16 +399,6 @@ public class MainActivity extends Activity implements LogBus.Listener {
         refreshStatus();
     }
 
-    private void startOverlay() {
-        if (!Settings.canDrawOverlays(this)) {
-            LogBus.log("overlay permission missing; opening settings");
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
-            return;
-        }
-        startForegroundService(new Intent(this, OverlayService.class));
-    }
-
     private void requestBatteryExemption() {
         PowerManager pm = getSystemService(PowerManager.class);
         if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
@@ -213,9 +406,9 @@ public class MainActivity extends Activity implements LogBus.Listener {
             return;
         }
         try {
-            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(i);
+            startActivity(new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
         } catch (Exception e) {
             LogBus.log("battery exemption intent failed: " + e);
             startActivity(new Intent(
@@ -223,31 +416,85 @@ public class MainActivity extends Activity implements LogBus.Listener {
         }
     }
 
-    private void runSu(String cmd) {
-        new Thread(() -> {
-            Shell.Result r = Shell.run(cmd, 30);
-            LogBus.log("su [" + cmd + "] exit=" + r.exit + " " + r.durationMs
-                    + "ms out:\n" + (r.stdout + r.stderr).trim());
-        }).start();
+    // --- status -----------------------------------------------------------------
+    private void refreshStatus() {
+        if (statusHeadline == null) return;
+        boolean running = DaemonService.running;
+        boolean executing = LogBus.executing;
+        statusHeadline.setText(running
+                ? (executing ? "Executing" : "Running") : "Stopped");
+        int dotColor = !running ? Ui.muted(this)
+                : executing ? Ui.warn(this) : Ui.accent(this);
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        g.setColor(dotColor);
+        statusDot.setBackground(g);
+
+        Backends.Backend backend = Backends.current(store);
+        statusBackend.setText("Backend: " + backend.status());
+        long hbAge = LogBus.lastHbMs == 0 ? -1
+                : (System.currentTimeMillis() - LogBus.lastHbMs) / 1000;
+        statusMeta.setText(
+                "secret " + (store.secret().isEmpty() ? "NOT SET" : "set")
+                + " · scan " + (running ? "2s + observer" : "off")
+                + " · battery " + batteryPercent() + "%\n"
+                + "heartbeat " + (hbAge < 0 ? "not written yet"
+                        : hbAge + "s ago")
+                + " · calendar perm "
+                + (hasCalPerm() && hasWritePerm() ? "granted" : "MISSING"));
+        statusLastExec.setText(DaemonService.lastExecInfo);
+
+        // Start/stop button reflects state.
+        startStopRow.removeAllViews();
+        if (running) {
+            startStopRow.addView(Ui.row(this,
+                    Ui.dangerBtn(this, "Stop daemon (kill switch)",
+                            v -> stopDaemon())));
+        } else {
+            startStopRow.addView(Ui.row(this,
+                    Ui.primary(this, "Start daemon", v -> startDaemon())));
+        }
+
+        // Settings page state.
+        paintSegment(backendRootBtn, "root".equals(store.backend()));
+        paintSegment(backendShizukuBtn, "shizuku".equals(store.backend()));
+        shizukuStatus.setText(Backends.shizuku().status());
+        overlayToggle.setText("Overlay ball: "
+                + (store.overlayEnabled() ? "on" : "off")
+                + " (permission " + (Settings.canDrawOverlays(this)
+                        ? "granted" : "missing") + ")");
+        PowerManager pm = getSystemService(PowerManager.class);
+        boolean exempt = pm != null
+                && pm.isIgnoringBatteryOptimizations(getPackageName());
+        batteryStatus.setText("Battery exemption: " + (exempt ? "yes" : "NO"));
+        permStatus.setText("Calendar permission: "
+                + (hasCalPerm() && hasWritePerm() ? "granted" : "MISSING"));
     }
 
-    private void deleteProbes() {
-        new Thread(() -> {
-            int n = getContentResolver().delete(
-                    android.provider.CalendarContract.Events.CONTENT_URI,
-                    android.provider.CalendarContract.Events.TITLE + " LIKE ?",
-                    new String[]{"calpipe-probe-%"});
-            LogBus.log("deleted probe events: " + n);
-        }).start();
+    private int batteryPercent() {
+        try {
+            Intent i = registerReceiver(null,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return -1;
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            return level < 0 ? -1 : level * 100 / scale;
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
+    // --- log / misc ---------------------------------------------------------------
     @Override public void onLog(String line) {
         runOnUiThread(() -> { appendLine(line); refreshStatus(); });
     }
 
     private void appendLine(String line) {
+        if (logView == null) return;
         logView.append(line + "\n");
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        if (currentPage == 1)
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void copyText(String text) {

@@ -20,6 +20,13 @@ public final class LogBus {
     public static volatile String daemonState = "stopped";
     /** Current daemon scan interval ms; 0 when daemon stopped. */
     public static volatile long scanIntervalMs = 0;
+    /** True while a shell command is executing (overlay breathing dot). */
+    public static volatile boolean executing = false;
+    /** Last heartbeat write time (ms), for hb age display. */
+    public static volatile long lastHbMs = 0;
+    public static volatile String backendInfo = "root (uid 0)";
+
+    public static synchronized void clear() { LINES.clear(); }
 
     private LogBus() {}
 

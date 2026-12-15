@@ -6,9 +6,18 @@ android {
         applicationId 'dev.nkanf.calpipe'
         minSdk 26
         targetSdk 34
-        versionCode 6
-        versionName '1.3-daemon'
+        versionCode 7
+        versionName '2.0-daemon'
     }
     buildTypes { debug { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies {
+    // Shizuku API 13.1.5, vendored classes.jar (see libs/ + build-manual.sh).
+    // Equivalent to dev.rikka.shizuku:api/provider:13.1.5 from Maven Central.
+    implementation files('../libs/shizuku-api-13.1.5.jar',
+            '../libs/shizuku-aidl-13.1.5.jar',
+            '../libs/shizuku-shared-13.1.5.jar',
+            '../libs/shizuku-provider-13.1.5.jar')
 }

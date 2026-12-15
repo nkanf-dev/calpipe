@@ -11,9 +11,13 @@ AJAR=$SDK/platforms/android-34/android.jar
 OUT=app/build/manual
 rm -rf $OUT && mkdir -p $OUT/classes $OUT/dex
 $BT/aapt2 link -o $OUT/base.apk -I $AJAR --manifest app/src/main/AndroidManifest.xml \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 6 --version-name 1.3-daemon
-javac -encoding UTF-8 -source 17 -target 17 -cp $AJAR -d $OUT/classes $(find app/src/main/java -name '*.java')
-$BT/d8 --lib $AJAR --min-api 26 --output $OUT/dex $(find $OUT/classes -name '*.class')
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 7 --version-name 2.0-daemon
+# Shizuku API 13.1.5 classes.jar vendored in libs/ (official Maven Central
+# aars: api/aidl/shared/provider, MIT). Manual chain has no dependency
+# resolution, so jars go on both javac classpath and d8 input.
+LIBS=$(ls libs/*.jar | tr '\n' ':' | sed 's/:$//')
+javac -encoding UTF-8 -source 17 -target 17 -cp $AJAR:$LIBS -d $OUT/classes $(find app/src/main/java -name '*.java')
+$BT/d8 --lib $AJAR --min-api 26 --output $OUT/dex $(find $OUT/classes -name '*.class') libs/*.jar
 cd $OUT/dex && zip -q ../base.apk classes.dex && cd - >/dev/null
 $BT/zipalign -f 4 $OUT/base.apk $OUT/aligned.apk
 KS=~/.android/debug.keystore
