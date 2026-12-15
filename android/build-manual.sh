@@ -11,7 +11,7 @@ AJAR=$SDK/platforms/android-34/android.jar
 OUT=app/build/manual
 rm -rf $OUT && mkdir -p $OUT/classes $OUT/dex
 $BT/aapt2 link -o $OUT/base.apk -I $AJAR --manifest app/src/main/AndroidManifest.xml \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 5 --version-name 1.2-daemon
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 6 --version-name 1.3-daemon
 javac -encoding UTF-8 -source 17 -target 17 -cp $AJAR -d $OUT/classes $(find app/src/main/java -name '*.java')
 $BT/d8 --lib $AJAR --min-api 26 --output $OUT/dex $(find $OUT/classes -name '*.class')
 cd $OUT/dex && zip -q ../base.apk classes.dex && cd - >/dev/null

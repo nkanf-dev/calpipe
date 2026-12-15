@@ -31,24 +31,22 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 
 /**
- * calpipe daemon: foreground service, ContentObserver + adaptive-backoff
- * poll scan (1s doubling to 16s cap on empty scans; reset on observer
- * change, executed req, or manual trigger),
+ * calpipe daemon: foreground service, ContentObserver realtime scan
+ * (50ms coalesce) + fixed 2s poll fallback, no backoff,
  * HMAC-verified req execution (single tool: root shell), ack/res writeback
  * into the req's calendar, hb/cap reserved slots in the calpipe calendar.
  */
 public class DaemonService extends Service {
-    public static final String VERSION = "1.2";
+    public static final String VERSION = "1.3";
     public static final String ACTION_SCAN_NOW = "dev.nkanf.calpipe.SCAN_NOW";
     static final long ALL_DAY_2099_UTC = 4070908800000L;
-    static final long POLL_MIN_MS = 1_000;
-    static final long POLL_MAX_MS = 16_000;
+    static final long POLL_MS = 2_000;
     private static final long HB_MS = 5 * 60_000;
 
     public static volatile boolean running = false;
     public static volatile String lastExecInfo = "none yet";
     /** Next scan delay; mirrored to LogBus for overlay/panel display. */
-    public static volatile long currentPollMs = POLL_MIN_MS;
+    public static volatile long currentPollMs = POLL_MS;
 
     private Store store;
     private Handler handler;
@@ -64,9 +62,7 @@ public class DaemonService extends Service {
     private final Set<Long> badMacLogged = new HashSet<>();
     private long dedicatedCalId = -1;
     private boolean noSecretLogged = false;
-    // Backoff state; scanInFlight/rescanPending are handler-thread only,
-    // pollIntervalMs is also reset from finish() on the executor thread.
-    private volatile long pollIntervalMs = POLL_MIN_MS;
+    // scanInFlight/rescanPending are handler-thread only.
     private boolean scanInFlight = false;
     private boolean rescanPending = false;
 
@@ -81,32 +77,23 @@ public class DaemonService extends Service {
     };
 
     private void publishPollInterval() {
-        currentPollMs = pollIntervalMs;
-        LogBus.scanIntervalMs = pollIntervalMs;
+        currentPollMs = POLL_MS;
+        LogBus.scanIntervalMs = POLL_MS;
     }
 
     private void onScanDone(boolean acted) {
         scanInFlight = false;
         if (!running) return;
-        if (acted || rescanPending) {
-            pollIntervalMs = POLL_MIN_MS;
-        } else if (pollIntervalMs < POLL_MAX_MS) {
-            pollIntervalMs = Math.min(POLL_MAX_MS, pollIntervalMs * 2);
-            LogBus.log("scan empty; next scan in " + pollIntervalMs / 1000 + "s");
-        }
-        publishPollInterval();
         if (rescanPending) {
             rescanPending = false;
-            handler.postDelayed(poller, 500);
+            handler.postDelayed(poller, 50);
         } else {
-            handler.postDelayed(poller, pollIntervalMs);
+            handler.postDelayed(poller, POLL_MS);
         }
     }
 
-    /** Reset backoff to 1s and scan soon. Handler thread only. */
+    /** Scan after delayMs (observer coalesce). Handler thread only. */
     private void triggerScan(long delayMs) {
-        pollIntervalMs = POLL_MIN_MS;
-        publishPollInterval();
         handler.removeCallbacks(poller);
         if (scanInFlight) {
             rescanPending = true;
@@ -140,7 +127,7 @@ public class DaemonService extends Service {
         observer = new ContentObserver(handler) {
             @Override public void onChange(boolean selfChange, Uri uri) {
                 LogBus.lastObserverMs = System.currentTimeMillis();
-                triggerScan(100);
+                triggerScan(50);
             }
         };
         getContentResolver().registerContentObserver(
@@ -156,7 +143,7 @@ public class DaemonService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_SCAN_NOW.equals(intent.getAction())) {
             startForeground(2, buildNotification());
-            LogBus.log("manual scan trigger; backoff reset");
+            LogBus.log("manual scan trigger");
             triggerScan(0);
         }
         return START_STICKY;
@@ -362,9 +349,7 @@ public class DaemonService extends Service {
                 hb.put("battery", batteryPercent());
                 hb.put("last_executed_id", store.lastExecutedId());
                 hb.put("ts", System.currentTimeMillis() / 1000);
-                hb.put("poll_interval_s", currentPollMs / 1000);
-                hb.put("poll_min_s", POLL_MIN_MS / 1000);
-                hb.put("poll_max_s", POLL_MAX_MS / 1000);
+                hb.put("poll_interval_s", POLL_MS / 1000);
                 hb.put("secret_set", !secret.isEmpty());
                 upsertReserved("calpipe/1 hb phone",
                         Protocol.signToDescription(hb, secret));
@@ -596,8 +581,6 @@ public class DaemonService extends Service {
     /** Persist result, write ack+res, then refresh hb asynchronously on
      *  hbExecutor (never blocks the res path). Returns ack+res write ms. */
     private long finish(ReqEvent r, String status, String body) {
-        pollIntervalMs = POLL_MIN_MS; // executed a req: back to fast scans
-        publishPollInterval();
         store.putRecord(r.id, status, body, r.eventId, true);
         long t0 = System.currentTimeMillis();
         writeAckAndRes(r, status, body);

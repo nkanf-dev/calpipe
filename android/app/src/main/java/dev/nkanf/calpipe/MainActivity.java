@@ -89,7 +89,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
 
         btn(root, "Start daemon", v -> startDaemon());
         btn(root, "Stop daemon (kill switch)", v -> stopDaemon());
-        btn(root, "Scan now (reset backoff)", v -> scanNow());
+        btn(root, "Scan now", v -> scanNow());
 
         secretInput = new EditText(this);
         secretInput.setHint("paste secret here");
@@ -149,7 +149,7 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 + "  overlay perm: " + (Settings.canDrawOverlays(this)
                         ? "yes" : "no") + "\n"
                 + "scan interval: " + (DaemonService.running
-                        ? DaemonService.currentPollMs / 1000 + "s (backoff 1-16s)"
+                        ? DaemonService.currentPollMs / 1000 + "s fixed"
                         : "off") + "\n"
                 + "last exec: " + DaemonService.lastExecInfo);
     }
