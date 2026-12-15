@@ -1,0 +1,88 @@
+# Phone daemon form
+
+Deduction, 2026-12-15. Phone has root. Requirements: capability discovery,
+reserved calendar slots.
+
+## Options considered
+
+1. Termux script polling the calendar.
+   - Calendar access from Termux is indirect (no first-class calendar API;
+     root sqlite read of the calendar provider db works but is brittle).
+   - Termux gets killed by battery management; wake-lock + boot add-ons help
+     but it stays a guest in someone else's process model.
+   - Tool execution is easy (shell), GUI actions are not.
+
+2. Native Android app (Kotlin), foreground service.
+   - CalendarContract ContentObserver: push notification on event change,
+     no polling. This removes the phone-side latency floor entirely;
+     remaining latency is calendar sync + agent poll.
+   - Boot receiver + foreground service = survives reboot and doze
+     (with battery-optimization exemption).
+   - Root via su for privileged tools; accessibility service optional
+     later for GUI tools.
+   - Capability discovery is natural: the app knows its tool registry.
+
+Decision: native app. Root makes execution trivial; the hard parts are
+lifecycle and calendar observation, and both are native-app strengths.
+
+## Daemon structure
+
+- `CalpipeService` foreground service, persistent notification (honest,
+  visible; this daemon should not hide from its owner).
+- ContentObserver on the calpipe calendar's events; on change, scan for
+  `calpipe/1 req` titles not yet executed.
+- Executor: allowlisted tool registry. Each tool: name, arg schema,
+  timeout, root-or-not, idempotent-or-not. Tools are code, not config,
+  in v1; a tool is added by shipping a new build.
+- State store (Room or plain files): executed ids + result hash,
+  shared secret in Keystore-backed storage, seq counter.
+- Boot receiver restarts service; WorkManager periodic job as a
+  safety net scan in case the observer missed something while dead.
+
+## Reserved calendar slots
+
+Fixed events in the calpipe calendar, created once, updated in place,
+never deleted by cleanup:
+
+- `calpipe/1 hb phone` — heartbeat: daemon version, battery, last
+  executed id, observer alive timestamp. Updated every N minutes
+  and after each execution.
+- `calpipe/1 cap phone` — capability manifest: tool list with schemas,
+  timeouts, root flags; daemon version; protocol version.
+  Updated on startup and whenever the registry changes.
+- `calpipe/1 cap agent` — reserved for the agent side to publish what
+  it can receive (max chunk size, supported encodings). Symmetric
+  discovery; v1 may leave it empty but the slot is reserved now so
+  the namespace is stable.
+
+Transient events (req/ack/res) are deleted after consumption.
+Reserved slots are how discovery works without a handshake protocol:
+read cap, know the tools; read hb, know the phone is alive.
+
+## Capability discovery flow
+
+1. Daemon starts -> writes/updates cap + hb.
+2. Agent reads cap before first call and whenever hb version changes.
+3. Agent calls only tools present in cap, args validated against schema
+   on both sides (agent for early failure, phone because trust boundary).
+4. Unknown tool -> res error unknown_tool, and cap is rewritten
+   (self-healing if agent's view was stale).
+
+## First tools (v1, read-mostly, prove the pipe)
+
+- `ping` — returns daemon version + timestamp. Proves end-to-end.
+- `pm.list` — package list, optional grep arg. (The original use case:
+  find carrier DM components.)
+- `pm.disable` / `pm.enable` — root, non-idempotent-ish, explicit.
+- `battery` — level, charging.
+- `shell` — NOT in v1. Separate decision, separate allowlist design.
+
+## Security notes
+
+- HMAC on every envelope (see PROTOCOL.md); secret provisioned by QR
+  code shown by the app, scanned/entered once on the agent side.
+  Never travels through the calendar.
+- Foreground notification always visible; a kill switch in the app
+  stops execution without uninstalling.
+- Root tools are individually flagged in cap so the agent (and user)
+  can see exactly which capabilities are privileged.
