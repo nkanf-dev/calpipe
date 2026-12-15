@@ -79,9 +79,12 @@ read cap, know the tools; read hb, know the phone is alive.
 
 ## Security notes
 
-- HMAC on every envelope (see PROTOCOL.md); secret provisioned by QR
-  code shown by the app, scanned/entered once on the agent side.
-  Never travels through the calendar.
+- HMAC on every envelope (see PROTOCOL.md); secret provisioned by
+  copy-paste: the app generates a 32-byte secret, shows it once with a
+  copy button, the user pastes it into the agent side's secret store
+  (~/.calpipe/secret, chmod 600) through a secure entry form, not chat.
+  Pairing is confirmed by a signed ping round-trip before any real tool
+  is enabled. The secret never travels through the calendar.
 - Foreground notification always visible; a kill switch in the app
   stops execution without uninstalling.
 - Root tools are individually flagged in cap so the agent (and user)
