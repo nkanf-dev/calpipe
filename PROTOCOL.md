@@ -133,3 +133,22 @@ Compression before chunking when it helps (gzip+b64), declared in `enc`.
 - No encryption in v1. MAC gives authenticity, not confidentiality.
   Calendar provider sees plaintext. If that matters, encrypt body with
   a shared key and declare enc accordingly; envelope shape already allows it.
+
+## 9. Time placement (non-interference)
+
+Protocol events must never pollute the user's schedule view.
+
+- Dedicated `calpipe` calendar, visibility off in the calendar app.
+  (Visibility is per-app display state; sync and provider access are
+  unaffected.)
+- All protocol events are all-day events on a fixed far-future date,
+  2099-01-01, availability=free, no reminders. They never appear in
+  today/week views, never trigger notifications, never block time.
+- Consequence: event start time no longer carries not-before semantics.
+  Scheduling moves into the envelope as `not_before` (unix seconds);
+  the phone checks it before executing, same as `exp`.
+- Reserved slots (hb/cap) live on the same date. One date, one calendar,
+  everything protocol in one place; sweeper logic stays trivial.
+- Why not far-past (e.g. 1970): some providers reject or clamp old dates,
+  and sync engines may drop ancient events. 2099 is safely inside every
+  provider's range and outside every human planning horizon.
