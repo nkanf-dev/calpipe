@@ -9,9 +9,9 @@ An agent that can read/write the phone's calendar already has a bidirectional te
 ## Protocol sketch
 
 - One calendar event = one message.
-- Event title = tool name, e.g. `calpipe:pm.list`
+- Event title = tool name, e.g. `calpipe/1 req <id>` (tool name in envelope)
 - Event description = JSON arguments, plus a request id and a shared token for validation.
-- A daemon on the phone watches the calendar, executes matching events, and writes the result back as a new event titled `calpipe:result:<id>` with the output in the description.
+- A daemon on the phone watches the calendar, executes matching events, and writes the result back as a new event titled `calpipe/1 res <id>` with the output in the description.
 - The agent polls for result events by id.
 - Executed request events are deleted or marked done (idempotency: never execute the same id twice).
 - Large outputs are chunked across multiple result events with sequence numbers in the title.
