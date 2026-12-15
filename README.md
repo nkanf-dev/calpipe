@@ -34,6 +34,20 @@ and the result comes back as another calendar event.
 > 不需要服务器、不需要隧道、不需要公网地址，日历同步本身就是传输层。
 > 每条消息带 HMAC 签名，坏签名静默忽略。
 
+## Use case: Muse
+
+calpipe was built for [Muse](https://muse.ai), Meta's personal AI
+agent. Muse can read and write the calendar on your paired phone, so
+calpipe gives it a root or Shizuku shell on that phone with no server,
+no tunnel and no extra account. It was designed, built and tested in
+one night of conversation with Muse, then open-sourced.
+
+Want Muse to set it up for you? Send your Muse this one line:
+
+> Install calpipe from https://github.com/nkanf-dev/calpipe on my
+> phone: download the daemon APK from the latest release, walk me
+> through pairing the secret, then run `id` over calpipe to verify.
+
 ## How it works
 
 ```mermaid
@@ -71,7 +85,7 @@ Daemon implementation notes: [DAEMON.md](DAEMON.md).
 
 ## Measured on a real device
 
-Android phone, Android 15, daemon v2.3, root backend:
+Android 15, daemon v2.3, root backend:
 
 | Stage | Time |
 |---|---|

@@ -186,7 +186,7 @@ Protocol events must never pollute the user's schedule view.
 - Multi-phone: id namespace is per sender; cap/hb slots are per phone
   name. Second phone = new slot names, no protocol change.
 
-## 11. Measured on device (Android, 2026-12-16)
+## 11. Measured on device (Android 15, 2026-12-16)
 
 - Calendars: 7 total. id=1 local account (type LOCAL), rest com.heytap
   (birthday/anniversary/countdown defaults, one named course calendar,
