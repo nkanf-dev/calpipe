@@ -17,6 +17,7 @@ public final class LogBus {
             new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
     public static volatile long lastObserverMs = 0;
     public static volatile long serviceStartMs = 0;
+    public static volatile String daemonState = "stopped";
 
     private LogBus() {}
 

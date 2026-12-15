@@ -1,24 +1,22 @@
-# calpipe demo app
+# calpipe daemon v1 (Android)
 
-Measurement demo, not the daemon. Each button measures one assumption
-from ../PROTOCOL.md and ../DAEMON.md on the real device.
+Foreground-service daemon: ContentObserver + 30s poll scan for
+`calpipe/1 req` events across all calendars, HMAC-SHA256 verification
+(canonical JSON identical to the Python agent package; cross-verified),
+single tool `shell` via su (timeout default 30s, max 300s, output cap
+256KB, process-tree kill on timeout), ack/res written back into the
+req's calendar, hb/cap reserved slots in a dedicated local `calpipe`
+calendar (created via sync-adapter insert, falls back to local calendar).
 
-1. List calendars — every calendar account (id/name/account/type/visible/
-   sync/access). Pick the probe target in the spinner.
-2. Probe description sizes — writes 1K/4K/16K/64K/256K descriptions as
-   all-day 2099-01-01 events, reads back, compares length + SHA-256.
-3. Probe all-day fields — DTSTART/DTEND/ALL_DAY/timezone readback.
-4. Toggle ContentObserver — logs onChange timestamps; create an event
-   externally (agent via phone channel) to measure push latency.
-5. su tests — `su -c id` and pm grep for carrier DM components.
-6. Generate secret — 32 random bytes, base64, copied to clipboard.
-7. Start overlay — draggable status window (recent log, uptime, last
-   observer age); tap to expand/collapse, × to close. Needs
-   SYSTEM_ALERT_WINDOW; button opens settings if missing.
-8. Delete probe events — removes all calpipe-probe-* events.
+- versionCode 3, versionName 1.0-daemon, package dev.nkanf.calpipe
+- Secret: generate in app (copied to clipboard) or paste; stored in
+  app-private SharedPreferences. HMAC key is the secret string's UTF-8
+  bytes, matching agent-side load_secret(). No secret => reqs ignored,
+  cap/hb still written (unsigned).
+- Kill switch in app; boot restart only if left enabled.
+- Overlay retained for status/log.
 
-Build (toolchain in ~/.local, see repo notes):
-  JAVA_HOME=~/.local/lib/jdk-17* ANDROID_HOME=~/.local/lib/android-sdk \
-  ~/.local/lib/gradle-8.7/bin/gradle assembleDebug
+Build: bash build-manual.sh (Gradle daemon unavailable in sandbox;
+Gradle files kept for normal environments).
 APK: app/build/outputs/apk/debug/app-debug.apk
-Install: adb install -r app-debug.apk, or copy to phone and open it.
+Install: adb install -r, or copy to phone and open it.
