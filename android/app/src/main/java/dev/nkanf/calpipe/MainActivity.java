@@ -40,6 +40,8 @@ import java.util.concurrent.TimeUnit;
  */
 public class MainActivity extends Activity implements LogBus.Listener {
     private TextView logView;
+    private TextView permView;
+    private Button settingsBtn;
     private ScrollView scroll;
     private Spinner calendarSpinner;
     private final List<Long> calendarIds = new ArrayList<>();
@@ -54,11 +56,9 @@ public class MainActivity extends Activity implements LogBus.Listener {
         buildUi();
         LogBus.addListener(this);
         for (String line : LogBus.snapshot()) appendLine(line);
-        requestPermissions(new String[]{
-                Manifest.permission.READ_CALENDAR,
-                Manifest.permission.WRITE_CALENDAR,
-                Manifest.permission.POST_NOTIFICATIONS}, 1);
-        LogBus.log("demo started; grant calendar permission, then list calendars");
+        LogBus.log("demo v0.2 started");
+        refreshPermStatus();
+        if (!hasCalPerm()) requestCalPerms();
     }
 
     @Override protected void onDestroy() {
@@ -81,9 +81,19 @@ public class MainActivity extends Activity implements LogBus.Listener {
         root.setPadding(32, 48, 32, 32);
 
         TextView title = new TextView(this);
-        title.setText("calpipe demo — measurements");
+        title.setText("calpipe demo v0.2 — measurements");
         title.setTextSize(18);
         root.addView(title);
+
+        permView = new TextView(this);
+        permView.setTextSize(13);
+        root.addView(permView);
+        settingsBtn = btn(root, "Open app settings (grant calendar there)", v -> {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        });
+        settingsBtn.setVisibility(View.GONE);
 
         calendarSpinner = new Spinner(this);
         root.addView(calendarSpinner);
@@ -98,6 +108,13 @@ public class MainActivity extends Activity implements LogBus.Listener {
         btn(root, "6. Generate secret (copy)", v -> genSecret());
         btn(root, "7. Start overlay (needs permission)", v -> startOverlay());
         btn(root, "8. Delete all probe events", v -> deleteProbes());
+        btn(root, "9a. Root: content query calendars", v ->
+                runSu("content query --uri content://com.android.calendar/calendars"));
+        btn(root, "9b. Root: calendar provider db ls + tables", v ->
+                runSu("ls -l /data/data/com.android.providers.calendar/databases/ 2>&1; "
+                    + "which sqlite3; ls /data/user_de/0/com.android.providers.calendar/databases/ 2>&1"));
+        btn(root, "9c. Root: dumpsys calendar accounts", v ->
+                runSu("dumpsys account | grep -iA2 calendar | head -40"));
         btn(root, "Copy log", v -> copyText(String.join("\n", LogBus.snapshot())));
 
         scroll = new ScrollView(this);
@@ -130,9 +147,50 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean hasWritePerm() {
+        return checkSelfPermission(Manifest.permission.WRITE_CALENDAR)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void refreshPermStatus() {
+        String txt = "READ_CALENDAR=" + (hasCalPerm() ? "GRANTED" : "DENIED")
+                + "  WRITE_CALENDAR=" + (hasWritePerm() ? "GRANTED" : "DENIED");
+        if (permView != null) permView.setText(txt);
+        if (settingsBtn != null)
+            settingsBtn.setVisibility(hasCalPerm() && hasWritePerm()
+                    ? View.GONE : View.VISIBLE);
+        LogBus.log("perm: " + txt);
+    }
+
+    private void requestCalPerms() {
+        LogBus.log("requesting calendar permissions...");
+        requestPermissions(new String[]{
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+                Manifest.permission.POST_NOTIFICATIONS}, 1);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms,
+                                                     int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        for (int i = 0; i < perms.length; i++)
+            LogBus.log("perm result " + perms[i] + "="
+                    + (results[i] == PackageManager.PERMISSION_GRANTED
+                       ? "GRANTED" : "DENIED"));
+        refreshPermStatus();
+        if (hasCalPerm()) listCalendars();
+        else LogBus.log("calendar permission denied; use settings button above");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshPermStatus();
+    }
+
     // 1. Calendars ------------------------------------------------------
     private void listCalendars() {
-        if (!hasCalPerm()) { LogBus.log("no calendar permission"); return; }
+        refreshPermStatus();
+        if (!hasCalPerm()) { requestCalPerms(); return; }
         String[] proj = {
                 CalendarContract.Calendars._ID,
                 CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
@@ -146,6 +204,8 @@ public class MainActivity extends Activity implements LogBus.Listener {
         List<String> labels = new ArrayList<>();
         try (Cursor c = getContentResolver().query(
                 CalendarContract.Calendars.CONTENT_URI, proj, null, null, null)) {
+            LogBus.log("calendars query cursor=" + (c == null ? "null"
+                    : "count=" + c.getCount() + " cols=" + c.getColumnCount()));
             while (c != null && c.moveToNext()) {
                 long id = c.getLong(0);
                 String line = "cal id=" + id + " name=" + c.getString(1)
@@ -156,11 +216,33 @@ public class MainActivity extends Activity implements LogBus.Listener {
                 calendarIds.add(id);
                 labels.add(id + ": " + c.getString(1) + " (" + c.getString(3) + ")");
             }
+        } catch (Exception e) {
+            LogBus.log("calendars query FAILED: " + e);
+        }
+        // Cross-check: does the provider hold events at all?
+        try (Cursor c = getContentResolver().query(
+                CalendarContract.Events.CONTENT_URI,
+                new String[]{CalendarContract.Events._ID,
+                        CalendarContract.Events.CALENDAR_ID,
+                        CalendarContract.Events.TITLE},
+                null, null, CalendarContract.Events.DTSTART + " DESC")) {
+            LogBus.log("events query cursor=" + (c == null ? "null"
+                    : "count=" + c.getCount()));
+            int shown = 0;
+            while (c != null && c.moveToNext() && shown < 5) {
+                LogBus.log("  event id=" + c.getLong(0) + " calId=" + c.getLong(1)
+                        + " title=" + c.getString(2));
+                shown++;
+            }
+        } catch (Exception e) {
+            LogBus.log("events query FAILED: " + e);
         }
         calendarSpinner.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, labels));
         LogBus.log("calendars listed: " + calendarIds.size()
-                + "; pick target in spinner before probes");
+                + (calendarIds.isEmpty()
+                   ? "; 0 calendars but check events count above + root buttons 9a-9c"
+                   : "; pick target in spinner before probes"));
     }
 
     private long selectedCalendar() {
