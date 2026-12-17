@@ -34,15 +34,28 @@ def load_secret(path: Path) -> bytes:
     return path.read_text().strip().encode()
 
 
+_SHELL = None
+
+
+def _shell_argv(cmd: str) -> list:
+    global _SHELL
+    if os.name != "nt":
+        return ["sh", "-c", cmd]
+    if _SHELL is None:
+        import shutil
+        # pwsh 7 starts faster and speaks UTF-8; fall back to 5.1.
+        _SHELL = shutil.which("pwsh") or "powershell"
+    return [_SHELL, "-NoProfile", "-Command", cmd]
+
+
 def run_shell(cmd: str, timeout: float) -> dict:
-    if os.name == "nt":
-        argv = ["powershell", "-NoProfile", "-Command", cmd]
-    else:
-        argv = ["sh", "-c", cmd]
+    argv = _shell_argv(cmd)
     try:
         proc = subprocess.Popen(
             argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=(os.name != "nt"),
+            # No console window flash from the windowless tray daemon.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as e:
         return {"status": "error", "error": f"exec_error:{e}"}
