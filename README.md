@@ -2,16 +2,17 @@
   <img src="docs/assets/icon.png" width="128" alt="calpipe icon">
 </p>
 
-<h1 align="center">calpipe</h1>
+<h1 align="center">musepipe</h1>
 
 <p align="center">
-  <b>Calendar as a message queue.</b><br>
-  Tool calls over calendar events between an agent and a phone.
+  <b>Whatever channel you already have, as a message queue.</b><br>
+  Tool calls between an agent and your devices: calpipe (Android, over
+  calendar events) and filepipe (Windows, over a directory).
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <a href="https://github.com/nkanf-dev/calpipe/releases"><img src="https://img.shields.io/github/v/release/nkanf-dev/calpipe" alt="Release"></a>
+  <a href="https://github.com/nkanf-dev/musepipe/releases"><img src="https://img.shields.io/github/v/release/nkanf-dev/calpipe" alt="Release"></a>
   <img src="https://img.shields.io/badge/platform-Android-green.svg" alt="Platform: Android">
   <img src="https://img.shields.io/badge/protocol-calpipe%2F1-purple.svg" alt="Protocol: calpipe/1">
   <img src="https://img.shields.io/badge/python-3.9%2B-yellow.svg" alt="Python 3.9+">
@@ -29,6 +30,27 @@ calpipe turns that pipe into a tool-calling channel. The agent writes a
 calendar event, a daemon on the phone executes it (root or Shizuku shell),
 and the result comes back as another calendar event.
 
+## The two pipes
+
+| | calpipe | filepipe |
+|---|---|---|
+| Device | Android phone | Windows PC |
+| Transport | Calendar events (sync is the wire) | A directory the agent can read/write through its paired-device file channel |
+| Daemon | Android app, root/Shizuku shell | Rust binary (`filepipe-rs/`), tray icon, long-lived pwsh sessions |
+| Latency | Seconds (calendar sync) | Agent polling bound; daemon side is milliseconds |
+| Protocol | [PROTOCOL.md](PROTOCOL.md) | [filepipe-rs/PROTOCOL.md](filepipe-rs/PROTOCOL.md) |
+
+Same envelope idea on both: HMAC-signed JSON, expiry, exactly-once
+execution via persisted ids, bad MAC silently ignored. One tool:
+`shell`. Everything else is composition.
+
+filepipe specifics: shell calls run in long-lived pwsh sessions keyed
+by `args.session` (default `"default"`, `false` for one-shot), so
+startup cost is paid once and cwd/variables persist per session.
+PC-side producers can drop signed events into `events/` with
+`filepipe emit <kind> <text...>`; the agent polls them, there is no
+push, persistence is the point.
+
 > 中文简介：calpipe 把日历当消息队列。agent 往日历里写一条事件，
 > 手机上的 daemon 读到后执行 shell 命令，再把结果写回成另一条事件。
 > 不需要服务器、不需要隧道、不需要公网地址，日历同步本身就是传输层。
@@ -44,7 +66,7 @@ one night of conversation with Muse, then open-sourced.
 
 Want Muse to set it up for you? Send your Muse this one line:
 
-> Install calpipe from https://github.com/nkanf-dev/calpipe on my
+> Install calpipe from https://github.com/nkanf-dev/musepipe on my
 > phone: download the daemon APK from the latest release, walk me
 > through pairing the secret, then run `id` over calpipe to verify.
 
@@ -105,7 +127,7 @@ result chunks use a 32 KB budget.
 
 ### 1. Install the daemon
 
-Download the APK from [Releases](https://github.com/nkanf-dev/calpipe/releases)
+Download the APK from [Releases](https://github.com/nkanf-dev/musepipe/releases)
 and install it. First launch runs a short guide: calendar/notification
 permission, battery exemption, pairing secret, backend choice, start.
 
