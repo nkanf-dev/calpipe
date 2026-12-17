@@ -21,7 +21,7 @@ from calpipe.envelope import BadMac, sign, verify  # noqa: E402
 log = logging.getLogger("filepipe.daemon")
 
 OUTPUT_CAP = 256 * 1024
-POLL_SECONDS = 0.02
+POLL_SECONDS = 0.05
 HB_SECONDS = 5
 SWEEP_SECONDS = 3600
 RETENTION_SECONDS = 7 * 24 * 3600
@@ -156,14 +156,25 @@ class Daemon:
 
     def run_forever(self) -> None:
         last_hb = last_sweep = 0.0
+        last_dir_mtime = None
         while True:
             now = time.time()
-            for path in sorted(self.in_dir.glob("*.json")):
-                stamp = (path.stat().st_size, path.stat().st_mtime)
-                if self._seen.get(path.stem) == stamp:
-                    continue
-                if self.handle(path):
-                    self._seen[path.stem] = stamp
+            # Gate the directory scan on the directory's own mtime:
+            # idle cost is one stat per poll, not a full glob+stat sweep.
+            try:
+                dir_mtime = self.in_dir.stat().st_mtime
+            except OSError:
+                dir_mtime = None
+            if dir_mtime != last_dir_mtime:
+                last_dir_mtime = dir_mtime
+                for path in sorted(self.in_dir.glob("*.json")):
+                    stamp = (path.stat().st_size, path.stat().st_mtime)
+                    if self._seen.get(path.stem) == stamp:
+                        continue
+                    if self.handle(path):
+                        self._seen[path.stem] = stamp
+                    else:
+                        last_dir_mtime = None  # partial write: rescan
             if now - last_hb >= HB_SECONDS:
                 hb = {"v": 1, "ts": int(now), "pid": os.getpid(),
                       "executed": len(self.executed)}
