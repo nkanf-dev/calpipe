@@ -1,5 +1,10 @@
 <p align="center">
-  <img src="docs/assets/icon.png" width="128" alt="musepipe icon">
+  <img src="docs/assets/calpipe-icon.png" width="128" alt="calpipe icon">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/assets/filepipe-icon.png" width="128" alt="filepipe icon">
+</p>
+<p align="center">
+  <sub>calpipe (Android) &nbsp;·&nbsp; filepipe (Windows)</sub>
 </p>
 
 <h1 align="center">musepipe</h1>
@@ -12,7 +17,10 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/protocol-HMAC--signed%20JSON-purple.svg" alt="Protocol: HMAC-signed JSON">
+  <a href="https://github.com/nkanf-dev/musepipe/releases"><img src="https://img.shields.io/github/v/release/nkanf-dev/musepipe" alt="Release"></a>
+  <img src="https://img.shields.io/badge/calpipe-Android%20%C2%B7%20calendar-purple.svg" alt="calpipe: Android, calendar">
+  <img src="https://img.shields.io/badge/filepipe-Windows%20%C2%B7%20directory-blue.svg" alt="filepipe: Windows, directory">
+  <img src="https://img.shields.io/badge/protocol-HMAC--signed%20JSON-gray.svg" alt="Protocol: HMAC-signed JSON">
   <img src="https://img.shields.io/badge/tool-shell%20only-brightgreen.svg" alt="One tool: shell">
 </p>
 
