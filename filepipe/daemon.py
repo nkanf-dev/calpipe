@@ -1,0 +1,180 @@
+"""filepipe daemon: watch in/, execute shell calls, write out/.
+
+Zero dependencies, stdlib only. See PROTOCOL.md.
+Run: python -m filepipe.daemon [--root ~/filepipe] [--secret-file ~/.filepipe/secret]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from calpipe.envelope import BadMac, sign, verify  # noqa: E402
+
+OUTPUT_CAP = 256 * 1024
+POLL_SECONDS = 0.02
+HB_SECONDS = 5
+SWEEP_SECONDS = 3600
+RETENTION_SECONDS = 7 * 24 * 3600
+
+
+def load_secret(path: Path) -> bytes:
+    env = os.environ.get("FILEPIPE_SECRET")
+    if env:
+        return env.encode()
+    return path.read_text().strip().encode()
+
+
+def run_shell(cmd: str, timeout: float) -> dict:
+    if os.name == "nt":
+        argv = ["powershell", "-NoProfile", "-Command", cmd]
+    else:
+        argv = ["sh", "-c", cmd]
+    try:
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=(os.name != "nt"),
+        )
+    except OSError as e:
+        return {"status": "error", "error": f"exec_error:{e}"}
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        out, err = proc.communicate()
+        return {"status": "error", "error": "timeout",
+                **_cap(out, err)}
+    return {"status": "ok", "exit": proc.returncode, **_cap(out, err)}
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       capture_output=True)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+
+
+def _cap(out: bytes, err: bytes) -> dict:
+    truncated = len(out) > OUTPUT_CAP or len(err) > OUTPUT_CAP
+    return {
+        "stdout": out[:OUTPUT_CAP].decode("utf-8", "replace"),
+        "stderr": err[:OUTPUT_CAP].decode("utf-8", "replace"),
+        "truncated": truncated,
+    }
+
+
+class Daemon:
+    def __init__(self, root: Path, secret: bytes):
+        self.root = root
+        self.secret = secret
+        self.in_dir = root / "in"
+        self.out_dir = root / "out"
+        self.state_dir = root / "state"
+        for d in (self.in_dir, self.out_dir, self.state_dir):
+            d.mkdir(parents=True, exist_ok=True)
+        self.executed_path = self.state_dir / "executed.json"
+        self.executed: dict = self._load_executed()
+        self._seen: dict[str, tuple[int, float]] = {}
+
+    def _load_executed(self) -> dict:
+        try:
+            return json.loads(self.executed_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save_executed(self) -> None:
+        tmp = self.executed_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.executed))
+        tmp.replace(self.executed_path)
+
+    def _write_out(self, req_id: str, envelope: dict) -> None:
+        body = json.dumps(sign(envelope, self.secret), ensure_ascii=False)
+        tmp = self.out_dir / f".{req_id}.tmp"
+        tmp.write_text(body, encoding="utf-8")
+        tmp.replace(self.out_dir / f"{req_id}.json")
+
+    def handle(self, path: Path) -> bool:
+        """Try to process one request file. False = not ready yet."""
+        req_id = path.stem
+        try:
+            env = json.loads(path.read_text(encoding="utf-8"))
+            verify(env, self.secret)
+        except (OSError, json.JSONDecodeError, BadMac):
+            return False  # partial write or bad MAC: retry / ignore
+        if env.get("v") != 1 or not isinstance(env.get("calls"), list):
+            return True  # valid MAC but malformed: drop, no oracle beyond this
+        if req_id in self.executed:
+            self._write_out(req_id, self.executed[req_id])
+            return True
+        if time.time() > env.get("exp", 0):
+            res = {"v": 1, "status": "error", "error": "expired", "results": []}
+        else:
+            results = []
+            for call in env["calls"]:
+                if call.get("tool") != "shell":
+                    results.append({"status": "error", "error": "unknown_tool"})
+                    continue
+                args = call.get("args") or {}
+                results.append(run_shell(str(args.get("cmd", "")),
+                                         float(args.get("timeout", 30))))
+            res = {"v": 1, "status": "ok", "results": results}
+        self.executed[req_id] = res
+        self._save_executed()
+        self._write_out(req_id, res)
+        return True
+
+    def sweep(self) -> None:
+        cutoff = time.time() - RETENTION_SECONDS
+        for d in (self.in_dir, self.out_dir):
+            for p in d.glob("*.json"):
+                try:
+                    if p.stat().st_mtime < cutoff:
+                        p.unlink()
+                except OSError:
+                    pass
+
+    def run_forever(self) -> None:
+        last_hb = last_sweep = 0.0
+        while True:
+            now = time.time()
+            for path in sorted(self.in_dir.glob("*.json")):
+                stamp = (path.stat().st_size, path.stat().st_mtime)
+                if self._seen.get(path.stem) == stamp:
+                    continue
+                if self.handle(path):
+                    self._seen[path.stem] = stamp
+            if now - last_hb >= HB_SECONDS:
+                hb = {"v": 1, "ts": int(now), "pid": os.getpid(),
+                      "executed": len(self.executed)}
+                (self.state_dir / "hb.json").write_text(
+                    json.dumps(sign(hb, self.secret)))
+                last_hb = now
+            if now - last_sweep >= SWEEP_SECONDS:
+                self.sweep()
+                last_sweep = now
+            time.sleep(POLL_SECONDS)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=str(Path.home() / "filepipe"))
+    ap.add_argument("--secret-file",
+                    default=str(Path.home() / ".filepipe" / "secret"))
+    args = ap.parse_args()
+    secret = load_secret(Path(args.secret_file))
+    print(f"filepipe daemon on {args.root}", flush=True)
+    Daemon(Path(args.root), secret).run_forever()
+
+
+if __name__ == "__main__":
+    main()
