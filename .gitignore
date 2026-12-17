@@ -11,3 +11,4 @@ queue/
 local.properties
 *.keystore
 *.jks
+filepipe-rs/target/

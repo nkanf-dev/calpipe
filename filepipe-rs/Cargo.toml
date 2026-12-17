@@ -1,0 +1,30 @@
+[package]
+name = "filepipe"
+version = "0.1.0"
+edition = "2024"
+description = "filepipe: directory-as-pipe transport daemon + Windows tray (Rust rewrite)"
+license = "MIT"
+
+[[bin]]
+name = "filepipe"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+hmac = "0.13"
+sha2 = "0.11"
+
+[dependencies.windows-sys]
+version = "0.101"
+features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell",
+  "Win32_System_LibraryLoader",
+  "Win32_Graphics_Gdi",
+  "Win32_System_SystemInformation",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
