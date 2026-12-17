@@ -94,8 +94,12 @@ class Tray:
 
     def _menu(self) -> None:
         menu = user32.CreatePopupMenu()
-        user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, ID_STATUS,
-                           self._status_text())
+        r = user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, ID_STATUS,
+                               self._status_text())
+        buf = ctypes.create_unicode_buffer(256)
+        n = user32.GetMenuStringW(menu, ID_STATUS, buf, 256, 0)
+        log.info("menu debug append=%s readback n=%s text=%r", r, n,
+                 buf.value)
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(menu, MF_STRING, ID_LOG, "Open log")
         user32.AppendMenuW(menu, MF_STRING, ID_FOLDER, "Open folder")
