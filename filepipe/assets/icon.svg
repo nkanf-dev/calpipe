@@ -1,19 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <!-- filepipe icon: calpipe style, folder instead of calendar. No text. -->
-  <rect width="512" height="512" rx="110" fill="#E3DFF7"/>
+  <rect width="512" height="512" rx="110" fill="#DCE9FB"/>
   <!-- pipe elbow behind the folder -->
-  <path d="M392 296 V424 H252" fill="none" stroke="#6B5CA5"
+  <path d="M392 296 V424 H252" fill="none" stroke="#3E6FD9"
         stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="224" cy="424" r="32" fill="#6B5CA5"/>
+  <circle cx="224" cy="424" r="32" fill="#3E6FD9"/>
   <!-- folder tab -->
-  <rect x="138" y="146" width="152" height="52" rx="20" fill="#6B5CA5"/>
+  <rect x="138" y="146" width="152" height="52" rx="20" fill="#3E6FD9"/>
   <!-- folder body -->
   <rect x="112" y="182" width="288" height="216" rx="38" fill="#FFFFFF"/>
   <!-- folder top band -->
   <path d="M112 220 a38 38 0 0 1 38-38 h212 a38 38 0 0 1 38 38 v34 H112 Z"
-        fill="#6B5CA5"/>
+        fill="#3E6FD9"/>
   <!-- prompt -->
-  <path d="M172 292 L236 330 L172 368" fill="none" stroke="#241457"
+  <path d="M172 292 L236 330 L172 368" fill="none" stroke="#12275E"
         stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="262" y="350" width="88" height="36" rx="18" fill="#241457"/>
+  <rect x="262" y="350" width="88" height="36" rx="18" fill="#12275E"/>
 </svg>
