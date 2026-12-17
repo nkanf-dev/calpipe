@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -16,6 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from calpipe.envelope import BadMac, sign, verify  # noqa: E402
+
+log = logging.getLogger("filepipe.daemon")
 
 OUTPUT_CAP = 256 * 1024
 POLL_SECONDS = 0.02
@@ -131,6 +134,8 @@ class Daemon:
         self.executed[req_id] = res
         self._save_executed()
         self._write_out(req_id, res)
+        log.info("req %s: %d call(s), status=%s",
+                 req_id, len(env["calls"]), res["status"])
         return True
 
     def sweep(self) -> None:
