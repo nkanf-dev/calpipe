@@ -40,6 +40,18 @@ user32 = ctypes.windll.user32
 shell32 = ctypes.windll.shell32
 kernel32 = ctypes.windll.kernel32
 
+# Without argtypes ctypes passes Python str as bytes; the W APIs then
+# read it as UTF-16 and menu text comes out blank. Declare them.
+user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t,
+                               wt.LPCWSTR]
+user32.CreatePopupMenu.restype = wt.HMENU
+user32.TrackPopupMenu.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wt.HWND,
+                                  ctypes.c_void_p]
+user32.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT,
+                              ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.LoadImageW.restype = wt.HANDLE
+
 
 class NOTIFYICONDATA(ctypes.Structure):
     _fields_ = [
