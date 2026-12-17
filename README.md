@@ -4,7 +4,7 @@
   <img src="docs/assets/filepipe-icon.png" width="128" alt="filepipe icon">
 </p>
 <p align="center">
-  <sub>calpipe (Android) &nbsp;·&nbsp; filepipe (Windows)</sub>
+  <sub>calpipe (Android) &nbsp;&nbsp; filepipe (Windows)</sub>
 </p>
 
 <h1 align="center">musepipe</h1>
@@ -18,8 +18,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://github.com/nkanf-dev/musepipe/releases"><img src="https://img.shields.io/github/v/release/nkanf-dev/musepipe" alt="Release"></a>
-  <img src="https://img.shields.io/badge/calpipe-Android%20%C2%B7%20calendar-purple.svg" alt="calpipe: Android, calendar">
-  <img src="https://img.shields.io/badge/filepipe-Windows%20%C2%B7%20directory-blue.svg" alt="filepipe: Windows, directory">
+  <img src="https://img.shields.io/badge/calpipe-Android%20calendar-purple.svg" alt="calpipe: Android, calendar">
+  <img src="https://img.shields.io/badge/filepipe-Windows%20directory-blue.svg" alt="filepipe: Windows, directory">
   <img src="https://img.shields.io/badge/protocol-HMAC--signed%20JSON-gray.svg" alt="Protocol: HMAC-signed JSON">
   <img src="https://img.shields.io/badge/tool-shell%20only-brightgreen.svg" alt="One tool: shell">
 </p>
@@ -42,7 +42,7 @@ There are two pipes, one per device class:
 | Transport | Calendar events; calendar sync is the wire | A directory the agent reads/writes through its paired-device file channel |
 | Daemon | Android app (`android/`), root or Shizuku shell | Rust binary (`filepipe-rs/`), tray icon, scheduled-task autostart, elevated |
 | Shell | Persistent root/Shizuku shell | Long-lived pwsh 7 sessions, keyed by session id |
-| Latency | Seconds, calendar sync bound | Agent polling bound; daemon side is milliseconds |
+| Latency | Daemon 86-319 ms, round trip ~5 s | Daemon ~42 ms for 20 warm calls, round trip seconds |
 | Protocol | [PROTOCOL.md](PROTOCOL.md) | [filepipe-rs/PROTOCOL.md](filepipe-rs/PROTOCOL.md) |
 
 > 中文简介：musepipe 把 agent 已经能读写的通道当消息队列。
@@ -90,10 +90,20 @@ availability, no reminders, in a dedicated calendar, so they stay
 invisible in daily use. Capability discovery and heartbeat live in
 two reserved slots (`cap phone`, `hb phone`) updated in place.
 
-Measured on a real device (Android 15, daemon v2.3, root backend):
-daemon total 86–319 ms; full round trip including the agent-side
-calendar channel ~5 s. The bottleneck is the calendar write/read
-path, not the daemon.
+Latency, measured on real devices, same stages both sides:
+
+| Stage | calpipe (Android 15, v2.3, root) | filepipe (Windows, Rust daemon, pwsh 7) |
+|---|---|---|
+| Detect request | 10-20 ms (observer scan) | 0-50 ms (mtime-gated poll) |
+| Verify HMAC | 0-1 ms | under 1 ms |
+| Execute simple command | 38-253 ms (persistent root shell) | under 1 ms warm session, ~230 ms cold pwsh start |
+| Write result | 23-52 ms (ack + res events) | under 1 ms (one file) |
+| **Daemon total** | **86-319 ms** | **42 ms for a batch of 20 warm calls, request file to result file** |
+| **Full round trip incl. agent channel** | **~5 s** | **seconds: one file write plus one file read, each an agent tool call** |
+
+Neither daemon is the bottleneck. calpipe waits on calendar sync,
+filepipe waits on the agent-side file channel and its polling.
+Batching is how both stay cheap: many calls, one round trip.
 
 Install: download the APK from
 [Releases](https://github.com/nkanf-dev/musepipe/releases). First
