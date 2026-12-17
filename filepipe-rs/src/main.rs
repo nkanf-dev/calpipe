@@ -3,6 +3,7 @@
 //! Usage:
 //!   filepipe daemon [--root DIR] [--secret-file FILE]
 //!   filepipe tray   [--root DIR] [--secret-file FILE]
+//!   filepipe emit <kind> <text...>   signed event into root/events/
 //!
 //! Defaults: root = %USERPROFILE%\filepipe, secret = %USERPROFILE%\.filepipe\secret
 
@@ -73,7 +74,7 @@ fn main() {
     while i < args.len() {
         let a = &args[i];
         match a.as_str() {
-            "daemon" | "tray" => sub = Some(a.clone()),
+            "daemon" | "tray" | "emit" => sub = Some(a.clone()),
             "--root" => {
                 i += 1;
                 if i < args.len() {
@@ -111,6 +112,41 @@ fn main() {
     let secret = load_secret(&secret_file);
 
     match sub.as_str() {
+        "emit" => {
+            // PC-side producers drop a signed event file; the agent
+            // polls events/ on its own schedule. There is no push:
+            // the file is the notification, persistence is the point.
+            let rest: Vec<&String> = args
+                .iter()
+                .skip_while(|a| a.as_str() != "emit")
+                .skip(1)
+                .collect();
+            let kind = rest.first().map(|s| s.as_str()).unwrap_or("note");
+            let text = rest
+                .iter()
+                .skip(1)
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let dir = root.join("events");
+            let _ = fs::create_dir_all(&dir);
+            let ts = daemon::now_secs();
+            let env = serde_json::json!({
+                "v": 1, "kind": kind, "text": text, "ts": ts as i64,
+            });
+            let body = serde_json::to_string(&crypto::sign(env, &secret))
+                .unwrap_or_default();
+            let name = format!("{}-{}.json", ts as i64, std::process::id());
+            match fs::write(dir.join(&name), body) {
+                Ok(()) => {
+                    let _ = writeln!(std::io::stdout(), "events/{}", name);
+                }
+                Err(e) => {
+                    let _ = writeln!(std::io::stderr(), "emit failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
         "daemon" => {
             let _ = writeln!(std::io::stdout(), "filepipe daemon on {}", root.display());
             let mut d = daemon::Daemon::new(&root, secret);

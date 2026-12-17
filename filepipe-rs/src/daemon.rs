@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::mpsc;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -41,6 +42,137 @@ pub struct Daemon {
     secret: Vec<u8>,
     pub executed: Executed,
     seen: HashMap<String, (u64, Option<SystemTime>)>,
+    sessions: HashMap<String, Session>,
+}
+
+/// A long-lived pwsh process. Calls naming the same session id share
+/// cwd/variables; different ids are fully isolated processes. This is
+/// the default execution mode: pwsh startup (~230 ms) is paid once.
+struct Session {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: mpsc::Receiver<String>,
+    last_used: Instant,
+    seq: u64,
+}
+
+const SESSION_IDLE_REAP: Duration = Duration::from_secs(30 * 60);
+
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let b = [c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0)];
+        out.push(T[(b[0] >> 2) as usize] as char);
+        out.push(T[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if c.len() > 1 {
+            T[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[(b[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+impl Session {
+    fn spawn() -> std::io::Result<Session> {
+        let mut child = Command::new(shell_program())
+            .args(["-NoProfile", "-NoLogo", "-Command", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        let stdin = child.stdin.take().expect("stdin pipe");
+        let stdout = child.stdout.take().expect("stdout pipe");
+        let stderr = child.stderr.take().expect("stderr pipe");
+        let (tx, rx) = mpsc::channel::<String>();
+        // Merge stderr into the same line stream; ordering vs stdout is
+        // best-effort, which matches a terminal closely enough.
+        for pipe in [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)] {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines() {
+                    match line {
+                        Ok(l) => {
+                            if tx.send(l).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+        Ok(Session {
+            child,
+            stdin,
+            lines: rx,
+            last_used: Instant::now(),
+            seq: 0,
+        })
+    }
+
+    /// Run one command; Err(()) means the session is dead and must be
+    /// dropped (timeout, EOF, write failure). Output is capped.
+    fn run(&mut self, cmd: &str, timeout: f64) -> Result<Value, ()> {
+        self.seq += 1;
+        let marker = format!("__FP_DONE_{}_{}__", std::process::id(), self.seq);
+        // Base64 the user script so quoting can never break the wrapper.
+        let script = format!(
+            "$global:LASTEXITCODE=0; try {{ Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'))) }} catch {{ Write-Output $_.Exception.Message; $global:LASTEXITCODE=1 }}; Write-Output \"{}:$LASTEXITCODE\"",
+            b64_encode(cmd.as_bytes()),
+            marker
+        );
+        writeln!(self.stdin, "{}", script).map_err(|_| ())?;
+        self.stdin.flush().map_err(|_| ())?;
+        let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.1));
+        let mut out = String::new();
+        let mut truncated = false;
+        loop {
+            let remain = deadline.saturating_duration_since(Instant::now());
+            if remain.is_zero() {
+                return Err(());
+            }
+            match self.lines.recv_timeout(remain) {
+                Ok(line) => {
+                    if let Some(rest) = line.strip_prefix(&format!("{}:", marker)) {
+                        self.last_used = Instant::now();
+                        return Ok(json!({
+                            "status": "ok",
+                            "exit": rest.trim().parse::<i64>().unwrap_or(-1),
+                            "stdout": out,
+                            "stderr": "",
+                            "truncated": truncated,
+                        }));
+                    }
+                    if out.len() < OUTPUT_CAP {
+                        out.push_str(&line);
+                        out.push_str("\r\n");
+                    } else {
+                        truncated = true;
+                    }
+                }
+                Err(_) => return Err(()),
+            }
+        }
+    }
+
+    fn kill(&mut self) {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &self.child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = self.child.wait();
+    }
 }
 
 impl Daemon {
@@ -59,6 +191,57 @@ impl Daemon {
             secret,
             executed: Arc::new(Mutex::new(executed)),
             seen: HashMap::new(),
+            sessions: HashMap::new(),
+        }
+    }
+
+    /// Default: long-lived session (args.session, default "default").
+    /// args.session = false or null: one-shot process, old behavior.
+    fn run_call(&mut self, args: &Value, cmd: &str, timeout: f64) -> Value {
+        let session_id = match args.get("session") {
+            Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+            Some(Value::Bool(false)) | Some(Value::Null) => None,
+            _ => Some("default".to_string()),
+        };
+        let Some(id) = session_id else {
+            return run_shell(cmd, timeout);
+        };
+        if !self.sessions.contains_key(&id) {
+            match Session::spawn() {
+                Ok(s) => {
+                    self.sessions.insert(id.clone(), s);
+                }
+                Err(e) => {
+                    return json!({"status": "error",
+                                  "error": format!("exec_error:{}", e)});
+                }
+            }
+        }
+        let sess = self.sessions.get_mut(&id).unwrap();
+        match sess.run(cmd, timeout) {
+            Ok(v) => v,
+            Err(()) => {
+                // Dead or timed out: kill, drop, report. Next call on
+                // this id spawns a fresh session.
+                let mut sess = self.sessions.remove(&id).unwrap();
+                sess.kill();
+                json!({"status": "error", "error": "timeout_or_session_died",
+                       "stdout": "", "stderr": "", "truncated": false})
+            }
+        }
+    }
+
+    fn reap_sessions(&mut self) {
+        let dead: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.last_used.elapsed() > SESSION_IDLE_REAP)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for id in dead {
+            if let Some(mut s) = self.sessions.remove(&id) {
+                s.kill();
+            }
         }
     }
 
@@ -149,7 +332,7 @@ impl Daemon {
                     None => String::new(),
                 };
                 let timeout = args.get("timeout").and_then(|v| v.as_f64()).unwrap_or(30.0);
-                results.push(run_shell(&cmd, timeout));
+                results.push(self.run_call(&args, &cmd, timeout));
             }
             json!({"v": 1, "status": "ok", "results": results})
         };
@@ -248,6 +431,7 @@ impl Daemon {
             }
             if now - last_sweep >= SWEEP_SECONDS {
                 self.sweep();
+                self.reap_sessions();
                 last_sweep = now;
             }
             std::thread::sleep(POLL);

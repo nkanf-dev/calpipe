@@ -125,3 +125,30 @@ the bottleneck and is not optimized further; batching is the lever.
   sit in the user's home directory; that is the trust boundary.
 - No multi-PC routing. One directory, one daemon, one agent.
 - No priority, no streaming, no partial results.
+
+## Sessions (2026-12-17)
+
+Shell calls run in a long-lived pwsh process by default, so pwsh
+startup (~230 ms) is paid once per session, not per call.
+
+- `args.session`: session id string. Same id = same process, cwd and
+  variables persist across calls. Different ids are isolated
+  processes. Omitted = `"default"`.
+- `args.session: false` (or null): one-shot process, no shared state.
+- A call that times out or whose session dies kills that session;
+  the next call on the id spawns a fresh one. Idle sessions are
+  reaped after 30 minutes.
+- stdout and stderr merge into `stdout` in session mode (terminal
+  semantics); one-shot mode keeps them separate.
+
+## Events (2026-12-17)
+
+PC-side producers can drop signed event files into `events/`:
+
+    filepipe emit <kind> <text...>
+
+There is no push to the agent: the agent polls `events/` on its own
+schedule, and each poll is a tool call. The value is persistence and
+a convention, not latency: an event written while the agent is away
+is still there when it next looks. Events carry the same HMAC
+signature as requests; unsigned files in `events/` should be ignored.
