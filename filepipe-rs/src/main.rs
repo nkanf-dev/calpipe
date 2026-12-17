@@ -6,6 +6,8 @@
 //!
 //! Defaults: root = %USERPROFILE%\filepipe, secret = %USERPROFILE%\.filepipe\secret
 
+#![windows_subsystem = "windows"]
+
 mod crypto;
 mod daemon;
 mod tray;
@@ -55,7 +57,7 @@ fn load_secret(path: &Path) -> Vec<u8> {
     match fs::read_to_string(path) {
         Ok(text) => text.trim().as_bytes().to_vec(),
         Err(e) => {
-            eprintln!("filepipe: cannot read secret {}: {}", path.display(), e);
+            let _ = writeln!(std::io::stderr(), "filepipe: cannot read secret {}: {}", path.display(), e);
             std::process::exit(1);
         }
     }
@@ -92,7 +94,7 @@ fn main() {
     }
 
     let Some(sub) = sub else {
-        eprintln!("usage: filepipe <daemon|tray> [--root DIR] [--secret-file FILE]");
+        let _ = writeln!(std::io::stderr(), "usage: filepipe <daemon|tray> [--root DIR] [--secret-file FILE]");
         std::process::exit(2);
     };
 
@@ -110,7 +112,7 @@ fn main() {
 
     match sub.as_str() {
         "daemon" => {
-            println!("filepipe daemon on {}", root.display());
+            let _ = writeln!(std::io::stdout(), "filepipe daemon on {}", root.display());
             let mut d = daemon::Daemon::new(&root, secret);
             d.run_forever();
         }
