@@ -122,6 +122,12 @@ class Daemon:
         if time.time() > env.get("exp", 0):
             res = {"v": 1, "status": "error", "error": "expired", "results": []}
         else:
+            # Persist intent before executing: if a call kills the daemon
+            # (e.g. restarting its own service), the duplicate delivery
+            # after restart must not re-execute. It gets unknown_state.
+            self.executed[req_id] = {"v": 1, "status": "error",
+                                     "error": "unknown_state", "results": []}
+            self._save_executed()
             results = []
             for call in env["calls"]:
                 if call.get("tool") != "shell":
