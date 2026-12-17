@@ -148,7 +148,11 @@ class Tray:
         nid.uID = 1
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         nid.uCallbackMessage = WM_TRAY
-        nid.hIcon = user32.LoadIconW(None, IDI_APPLICATION)
+        ico = Path(__file__).resolve().parent / "assets" / "icon.ico"
+        nid.hIcon = user32.LoadImageW(None, str(ico), 1, 0, 0,
+                                      0x0010 | 0x0040)  # LOADFROMFILE|DEFAULTSIZE
+        if not nid.hIcon:
+            nid.hIcon = user32.LoadIconW(None, IDI_APPLICATION)
         nid.szTip = "filepipe daemon"
         shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
         msg = wt.MSG()
